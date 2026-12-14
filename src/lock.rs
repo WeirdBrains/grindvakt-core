@@ -15,6 +15,10 @@ use fs2::FileExt;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
+/// The lock file a Grindvakt data directory's sync passes share
+/// ([`SingleInstanceLock::acquire_data_dir`]).
+pub const DATA_DIR_LOCK_FILE: &str = "sync.lock";
+
 /// Held while alive; released on drop.
 #[derive(Debug)]
 pub struct SingleInstanceLock {
@@ -66,6 +70,12 @@ impl SingleInstanceLock {
     pub fn acquire(name: &str) -> Result<Self> {
         let path = crate::paths::default_lock_dir()?.join(format!("{}.lock", sanitize_name(name)));
         Self::acquire_at(&path)
+    }
+
+    /// Locks a Grindvakt data directory: [`DATA_DIR_LOCK_FILE`] inside it. The app's manual
+    /// runs and its service take this lock, so two passes over one setup never overlap.
+    pub fn acquire_data_dir(data_dir: &Path) -> Result<Self> {
+        Self::acquire_at(&data_dir.join(DATA_DIR_LOCK_FILE))
     }
 
     /// The lock file.

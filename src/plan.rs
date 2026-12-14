@@ -53,6 +53,10 @@
 //!         }
 //!         Ok(())
 //!     }
+//!     async fn delete(&self, _z: &str, id: u64) -> grindvakt_core::Result<()> {
+//!         self.0.lock().unwrap().retain(|r| r.id != id);
+//!         Ok(())
+//!     }
 //! }
 //!
 //! # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
@@ -175,7 +179,7 @@ impl fmt::Display for Plan {
 }
 
 /// The records an ambiguity is about, one per line: "  - id 1: 203.0.113.7 (ttl 300)".
-fn describe_records(records: &[&ExistingRecord]) -> String {
+pub(crate) fn describe_records(records: &[&ExistingRecord]) -> String {
     records
         .iter()
         .map(|e| match e.ttl {
@@ -198,13 +202,14 @@ fn remedy(provider: &str, kind: RecordKind, records: &[&ExistingRecord], keep: u
     } else {
         ""
     };
+    let verb = if keep == 1 { "remains" } else { "remain" };
     let keep_text = if keep == 1 {
         "only one".to_string()
     } else {
         format!("only {keep}")
     };
     format!(
-        "Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.{dup}\nTo fix it, open the {} DNS dashboard, delete the extra {kind} records so {keep_text} remain, then run the sync again.",
+        "Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.{dup}\nTo fix it, open the {} DNS dashboard, delete the extra {kind} records so {keep_text} {verb}, then run the sync again.",
         provider_label(provider)
     )
 }

@@ -43,7 +43,7 @@ async fn identical_duplicates_are_explained() {
     );
     assert!(
         reason.contains(
-            "DNS dashboard, delete the extra A records so only one remain, then run the sync again"
+            "DNS dashboard, delete the extra A records so only one remains, then run the sync again"
         ),
         "{reason}"
     );
@@ -142,7 +142,7 @@ fn errors_say_what_to_do() {
 
     let m = Error::Locked("lock file /tmp/x".into()).to_string();
     assert!(
-        m.contains("Another Grindvakt run is already working"),
+        m.contains("Another Grindvakt run is already syncing"),
         "{m}"
     );
 }
@@ -152,7 +152,7 @@ fn errors_say_what_to_do() {
 fn a_missing_settings_file_says_to_run_init() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    let e = grindvakt_core::config::AppConfig::load(&path)
+    let e = grindvakt_core::config::Config::load(&path)
         .unwrap_err()
         .to_string();
     assert!(e.contains("there is no settings file at"), "{e}");
@@ -170,7 +170,7 @@ fn bad_settings_name_the_file_and_the_fix() {
         "provider = \"dnsimple\"\nzone = \"\"\nname = \"www\"\n[schedule]\ninterval_secs = 300\n",
     )
     .unwrap();
-    let e = grindvakt_core::config::AppConfig::load(&path)
+    let e = grindvakt_core::config::Config::load(&path)
         .unwrap_err()
         .to_string();
     assert!(e.contains("config.toml is not usable"), "{e}");

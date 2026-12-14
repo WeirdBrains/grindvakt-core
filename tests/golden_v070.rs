@@ -5,7 +5,7 @@
 //! Setting `GV_CORE_WRITE_DIR` makes `write_vault_for_v070_check` leave a core-written vault
 //! there so the v0.7.0 code can be pointed at it (the reverse direction).
 
-use grindvakt_core::config::{AppConfig, Provider};
+use grindvakt_core::config::{Config, ConfigFormat, Provider};
 use grindvakt_core::vault::{KdfParams, RecoveryPhrase, Tokens, Vault};
 use grindvakt_core::{Error, ExposeSecret, SecretString};
 use std::path::{Path, PathBuf};
@@ -82,15 +82,28 @@ fn rewrites_v070_vault_without_changing_untouched_fields() {
 }
 
 #[test]
-fn v070_config_files_round_trip_byte_identical() {
+fn v070_config_files_load_and_migrate() {
     for name in ["config.toml", "config-digitalocean.toml"] {
         let text = read(name);
-        let cfg = AppConfig::from_toml_str(&text).unwrap();
-        assert_eq!(cfg.to_toml_string().unwrap(), text, "{name}");
+        let cfg = Config::from_toml_str(&text).unwrap();
+        assert_eq!(cfg.format(), ConfigFormat::V1, "{name}");
+        // Rewritten in the 2.x format, it reads back as the same settings.
+        let again = Config::from_toml_str(&cfg.to_toml_string().unwrap()).unwrap();
+        assert_eq!(again.format(), ConfigFormat::V2, "{name}");
+        assert_eq!(again.specs().unwrap(), cfg.specs().unwrap(), "{name}");
+        assert_eq!(again.providers, cfg.providers, "{name}");
+        assert_eq!(again.schedule, cfg.schedule, "{name}");
     }
-    let cfg = AppConfig::load(&fixtures().join("config.toml")).unwrap();
-    assert_eq!(cfg.record_fqdn(), "home.example.net");
-    assert_eq!(cfg.account_id, Some(1234));
+    let cfg = Config::load(&fixtures().join("config.toml")).unwrap();
+    let specs = cfg.specs().unwrap();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].fqdn, "home.example.net");
+    assert_eq!(cfg.providers.get(Provider::Dnsimple).account_id, Some(1234));
+    let cfg = Config::load(&fixtures().join("config-digitalocean.toml")).unwrap();
+    let specs = cfg.specs().unwrap();
+    assert_eq!(specs[0].fqdn, "example.org");
+    assert_eq!(specs[0].ttl, 600);
+    assert_eq!(specs[0].provider, Provider::Digitalocean);
 }
 
 /// Writes a core-made vault (same password and phrase as the fixtures) for the v0.7.0
@@ -114,7 +127,7 @@ fn write_vault_for_v070_check() {
         let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
         v.save(&dir.join("vault.json")).unwrap();
-        AppConfig::load(&fixtures().join("config.toml"))
+        Config::load(&fixtures().join("config.toml"))
             .unwrap()
             .save(&dir.join("config.toml"))
             .unwrap();

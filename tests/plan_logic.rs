@@ -128,7 +128,7 @@ async fn ambiguity_rules() {
         "{reason}"
     );
     assert!(
-        reason.contains("delete the extra A records so only one remain"),
+        reason.contains("delete the extra A records so only one remains"),
         "{reason}"
     );
     assert!(!reason.contains("same data"), "{reason}");

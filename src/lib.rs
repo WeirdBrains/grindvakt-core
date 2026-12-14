@@ -55,7 +55,7 @@
 //! | `digitalocean` | yes | [`provider::DigitalOceanProvider`] (reqwest, rustls) |
 //! | `public-ip` | yes | [`ip::discover`] (reqwest, rustls) |
 //! | `vault` | no | [`vault`]: encrypted token file (Argon2id password and 24-word recovery phrase, XChaCha20-Poly1305 via [`weirdnet_keys`]) |
-//! | `standalone` | no | The standalone Grindvakt app's [`config::AppConfig`], [`paths`], single-record [`sync`], and [`standalone::find_conflicts`] |
+//! | `standalone` | no | The standalone Grindvakt app's multi-record [`config::Config`], [`paths`], [`sync::sync_all`], and [`standalone::find_conflicts`] |
 //!
 //! With `default-features = false` the crate makes no network calls at all; plug in your
 //! own [`provider::DnsProvider`] and addresses. Every feature builds for Android and iOS

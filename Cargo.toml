@@ -40,7 +40,7 @@ public-ip = ["dep:reqwest", "dep:futures-util", "dep:tokio", "tokio/net"]
 vault = ["dep:weirdnet-keys", "dep:base64", "dep:zeroize", "dep:chrono"]
 ## CNAME content from a Weirdnet resource link (`weirdnet-<app>://<name>/<path>`), parsed by weirdnet-schemes.
 weirdnet = ["dep:weirdnet-schemes"]
-## The standalone Grindvakt app's config file, default paths, single-A sync and conflict detection.
+## The standalone Grindvakt app's multi-record config file, default paths, sync pass and conflict detection.
 standalone = ["dep:toml", "dep:directories"]
 
 [dependencies]

@@ -169,6 +169,9 @@ impl DnsProvider for WithMx {
     async fn update(&self, z: &str, id: u64, v: &RecordValue, t: u32) -> Result<()> {
         self.0.update(z, id, v, t).await
     }
+    async fn delete(&self, z: &str, id: u64) -> Result<()> {
+        self.0.delete(z, id).await
+    }
     async fn types_at(&self, _z: &str, n: &str) -> Result<Vec<String>> {
         Ok(if n == "mail" {
             vec!["MX".into()]

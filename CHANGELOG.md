@@ -6,6 +6,27 @@ releases one for one.
 
 ## [Unreleased]
 
+### Added
+
+- Many records in one setup: `config::Config` reads a `[[records]]` list where each record sets its name, type (`a` or `cname`), target or Weirdnet link, and optionally its own zone, provider and TTL. DigitalOcean and DNSimple records can mix in one file; per-provider settings live in `[providers.<name>]`.
+- `sync::sync_all`: one pass over every selected record with one IPv4 lookup, one read per zone and one write per change. A failing record does not stop the others. Returns a `SyncReport` with a `RecordResult` per record, a summary table and an exit code (0, 1 or 2).
+- `DnsProvider::snapshot` (reads a whole zone; optional) and `provider::SnapshotCache`, which answers a pass's lookups from one read per zone.
+- `DnsProvider::delete` and `sync::find_for_delete`, for deleting a record when the user asks; syncing never deletes.
+- `lock::SingleInstanceLock::acquire_data_dir`: one lock per data directory.
+
+### Changed
+
+- **Breaking:** `AppConfig`, `CnameConfig`, `sync::sync_once`, `sync::sync_cname_once`, `SyncOutcome` and `CnameOutcome` are removed in favor of `Config`, `RecordEntry`/`RecordSpec` and `sync_all`. `DnsProvider` implementations must add `delete`. `provider::build` takes the provider to build.
+- Grindvakt 1.x config files still load and are rewritten in the new format only when saved.
+
+### Migrating from 1.x
+
+- Load with `Config::load` instead of `AppConfig::load`; `cfg.format()` says whether the file was a 1.x file. Its one record is `cfg.records[0]`; `cfg.specs()` gives every record with defaults applied (zone, provider, TTL, full name).
+- Replace `sync_once(&cfg, &provider, ip, mode)` and `sync_cname_once(&cfg, &provider, mode)` with `sync_all(&cfg.select(&[])?, &providers, async || Ok(ip), mode)`, where `providers` is a `ProviderSet` holding a client per provider. Read results from `report.results` (`RecordStatus::Created`, `Updated { prev }`, ...), not from the removed outcome enums.
+- `provider::build(&cfg, &token)` becomes `provider::build(&cfg, kind, &token)`; `account_id`, `sandbox` and `api_base_url` come from `cfg.providers`.
+- Your own `DnsProvider`: add `async fn delete(&self, zone: &str, id: u64)`. `snapshot` is optional.
+- `Error::Locked` now talks about a setup rather than one record; `Error::TokenMissing` names the exact command to add the token.
+
 ## [1.3.2] - 2026-12-14
 
 ### Changed

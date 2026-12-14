@@ -295,6 +295,21 @@ pub struct ExistingRecord {
     pub ttl: Option<u32>,
 }
 
+/// Any record in a zone, of any type, as [`crate::provider::DnsProvider::snapshot`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneRecord {
+    /// Provider record id.
+    pub id: u64,
+    /// Name relative to the zone, lowercase, `""` for the apex.
+    pub name: String,
+    /// DNS type in upper case, such as `A` or `MX`.
+    pub record_type: String,
+    /// Data in the form [`RecordValue::parse`] reads (CNAME targets as full names).
+    pub content: String,
+    /// TTL in seconds, when the provider reports one.
+    pub ttl: Option<u32>,
+}
+
 /// Removes one pair of surrounding quotes and joins `"a" "b"` character-strings, as some
 /// providers return TXT content quoted.
 ///

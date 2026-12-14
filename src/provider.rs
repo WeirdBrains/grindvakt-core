@@ -13,7 +13,7 @@ use crate::config::Provider;
 #[cfg(any(feature = "dnsimple", feature = "digitalocean"))]
 use crate::error::Error;
 use crate::error::Result;
-use crate::record::{ExistingRecord, RecordKind, RecordValue};
+use crate::record::{ExistingRecord, RecordKind, RecordValue, ZoneRecord};
 #[cfg(any(feature = "dnsimple", feature = "digitalocean"))]
 use secrecy::{ExposeSecret, SecretString};
 use std::future::Future;
@@ -52,6 +52,19 @@ pub trait DnsProvider {
         value: &RecordValue,
         ttl: u32,
     ) -> impl Future<Output = Result<()>> + Send;
+
+    /// Deletes record `id`. Only an explicit request from the user calls this (the Grindvakt
+    /// app's `record remove --delete-at-provider`); [`crate::plan()`] and syncing never delete.
+    fn delete(&self, zone: &str, id: u64) -> impl Future<Output = Result<()>> + Send;
+
+    /// Every record in `zone`, of every type, in one paged read, or `None` when the provider
+    /// cannot list a whole zone. [`SnapshotCache`] uses it so a sync reads each zone once.
+    ///
+    /// The default returns `None`; the built-in providers implement it.
+    fn snapshot(&self, zone: &str) -> impl Future<Output = Result<Option<Vec<ZoneRecord>>>> + Send {
+        let _ = zone;
+        async { Ok(None) }
+    }
 
     /// The DNS types of every record named `name` (relative, `""` for the apex), one entry per
     /// record, including types this crate does not manage (`MX`, `SRV`, ...). [`crate::plan()`]
@@ -137,22 +150,19 @@ pub fn digitalocean(token: &SecretString) -> Result<DigitalOceanProvider> {
     DigitalOceanProvider::new(token, None)
 }
 
-/// Builds the provider named in a standalone Grindvakt config.
+/// Builds provider `kind` with `token` and the `[providers.<kind>]` settings of a standalone
+/// Grindvakt config.
 #[cfg(all(
     feature = "standalone",
     any(feature = "dnsimple", feature = "digitalocean")
 ))]
 #[cfg_attr(docsrs, doc(cfg(feature = "standalone")))]
-pub fn build(cfg: &crate::config::AppConfig, token: &SecretString) -> Result<AnyProvider> {
-    AnyProvider::new(
-        cfg.provider,
-        token,
-        &ProviderOptions {
-            sandbox: cfg.sandbox,
-            base_url: cfg.api_base_url.clone(),
-            account_id: cfg.account_id,
-        },
-    )
+pub fn build(
+    cfg: &crate::config::Config,
+    kind: Provider,
+    token: &SecretString,
+) -> Result<AnyProvider> {
+    AnyProvider::new(kind, token, &cfg.provider_options(kind))
 }
 
 macro_rules! dispatch {
@@ -191,6 +201,107 @@ impl DnsProvider for AnyProvider {
     async fn types_at(&self, zone: &str, name: &str) -> Result<Vec<String>> {
         dispatch!(self, p => p.types_at(zone, name).await)
     }
+    #[allow(unused_variables)]
+    async fn delete(&self, zone: &str, id: u64) -> Result<()> {
+        dispatch!(self, p => p.delete(zone, id).await)
+    }
+    #[allow(unused_variables)]
+    async fn snapshot(&self, zone: &str) -> Result<Option<Vec<ZoneRecord>>> {
+        dispatch!(self, p => p.snapshot(zone).await)
+    }
+}
+
+/// Wraps a provider so that each zone is read once: the first lookup in a zone takes a
+/// [`DnsProvider::snapshot`] and every later `list` and `types_at` in that zone is answered from
+/// it. Providers without snapshots are asked directly. Writes go straight through and do not
+/// refresh the snapshot, so use one cache per sync pass.
+#[derive(Debug)]
+pub struct SnapshotCache<'a, P: ?Sized> {
+    inner: &'a P,
+    zones: std::sync::Mutex<
+        std::collections::HashMap<String, Option<std::sync::Arc<Vec<ZoneRecord>>>>,
+    >,
+}
+
+impl<'a, P: DnsProvider + Sync + ?Sized> SnapshotCache<'a, P> {
+    /// A cache in front of `inner`.
+    pub fn new(inner: &'a P) -> Self {
+        Self {
+            inner,
+            zones: Default::default(),
+        }
+    }
+
+    /// The wrapped provider.
+    pub fn inner(&self) -> &'a P {
+        self.inner
+    }
+
+    async fn zone(&self, zone: &str) -> Result<Option<std::sync::Arc<Vec<ZoneRecord>>>> {
+        let key = zone.trim_end_matches('.').to_ascii_lowercase();
+        if let Some(hit) = self
+            .zones
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+        {
+            return Ok(hit.clone());
+        }
+        let snap = self.inner.snapshot(&key).await?.map(std::sync::Arc::new);
+        self.zones
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, snap.clone());
+        Ok(snap)
+    }
+}
+
+impl<P: DnsProvider + Sync + ?Sized> DnsProvider for SnapshotCache<'_, P> {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    async fn list(&self, zone: &str, name: &str, kind: RecordKind) -> Result<Vec<ExistingRecord>> {
+        match self.zone(zone).await? {
+            Some(all) => all
+                .iter()
+                .filter(|r| {
+                    r.name.eq_ignore_ascii_case(name)
+                        && r.record_type.eq_ignore_ascii_case(kind.as_str())
+                })
+                .map(|r| {
+                    Ok(ExistingRecord {
+                        id: r.id,
+                        name: name.to_string(),
+                        value: RecordValue::parse(kind, &r.content)?,
+                        ttl: r.ttl,
+                    })
+                })
+                .collect(),
+            None => self.inner.list(zone, name, kind).await,
+        }
+    }
+    async fn types_at(&self, zone: &str, name: &str) -> Result<Vec<String>> {
+        match self.zone(zone).await? {
+            Some(all) => Ok(all
+                .iter()
+                .filter(|r| r.name.eq_ignore_ascii_case(name))
+                .map(|r| r.record_type.to_ascii_uppercase())
+                .collect()),
+            None => self.inner.types_at(zone, name).await,
+        }
+    }
+    async fn create(&self, zone: &str, name: &str, value: &RecordValue, ttl: u32) -> Result<()> {
+        self.inner.create(zone, name, value, ttl).await
+    }
+    async fn update(&self, zone: &str, id: u64, value: &RecordValue, ttl: u32) -> Result<()> {
+        self.inner.update(zone, id, value, ttl).await
+    }
+    async fn delete(&self, zone: &str, id: u64) -> Result<()> {
+        self.inner.delete(zone, id).await
+    }
+    async fn snapshot(&self, zone: &str) -> Result<Option<Vec<ZoneRecord>>> {
+        Ok(self.zone(zone).await?.map(|a| a.as_ref().clone()))
+    }
 }
 
 #[cfg(feature = "dnsimple")]
@@ -200,7 +311,7 @@ pub use self::dnsimple_impl::DnsimpleProvider;
 mod dnsimple_impl {
     use super::*;
     use ::dnsimple::dnsimple::zones_records::{
-        ZoneRecord, ZoneRecordPayload, ZoneRecordUpdatePayload,
+        ZoneRecord as DnsimpleRecord, ZoneRecordPayload, ZoneRecordUpdatePayload,
     };
     use ::dnsimple::dnsimple::{Client, Filters, Paginate, RequestOptions, new_client};
     use ::dnsimple::errors::DNSimpleError;
@@ -296,19 +407,23 @@ mod dnsimple_impl {
             })
         }
 
-        /// Every record named exactly `name`, of `kind` or of any type.
+        /// Every record named exactly `name` (every record when `None`), of `kind` or of any
+        /// type.
         async fn raw_list(
             &self,
             zone: &str,
-            name: &str,
+            name: Option<&str>,
             kind: Option<RecordKind>,
-        ) -> Result<Vec<ZoneRecord>> {
+        ) -> Result<Vec<DnsimpleRecord>> {
             let account = self.account().await?;
-            let what = format!(
-                "looking up the {} records for {} in {zone}",
-                kind.map_or("DNS", |k| k.as_str()),
-                if name.is_empty() { "@" } else { name }
-            );
+            let what = match name {
+                Some(name) => format!(
+                    "looking up the {} records for {} in {zone}",
+                    kind.map_or("DNS", |k| k.as_str()),
+                    if name.is_empty() { "@" } else { name }
+                ),
+                None => format!("reading the DNS records of {zone}"),
+            };
             let mut page: u32 = 1;
             let mut out = Vec::new();
             loop {
@@ -317,7 +432,9 @@ mod dnsimple_impl {
                     if let Some(kind) = kind {
                         fmap.insert("type".to_string(), kind.as_str().to_string());
                     }
-                    if !name.is_empty() {
+                    if let Some(name) = name
+                        && !name.is_empty()
+                    {
                         fmap.insert("name".to_string(), name.to_string());
                     }
                     let opts = RequestOptions {
@@ -336,7 +453,9 @@ mod dnsimple_impl {
                 .await
                 .map_err(|e| map_err(&what, e))?;
                 for r in resp.data.unwrap_or_default() {
-                    if r.name == name && kind.is_none_or(|k| r.record_type == k.as_str()) {
+                    if name.is_none_or(|n| r.name == n)
+                        && kind.is_none_or(|k| r.record_type == k.as_str())
+                    {
                         out.push(r);
                     }
                 }
@@ -366,7 +485,7 @@ mod dnsimple_impl {
             kind: RecordKind,
         ) -> Result<Vec<ExistingRecord>> {
             let mut out = Vec::new();
-            for r in self.raw_list(zone, name, Some(kind)).await? {
+            for r in self.raw_list(zone, Some(name), Some(kind)).await? {
                 out.push(ExistingRecord {
                     id: r.id,
                     name: r.name.clone(),
@@ -379,11 +498,37 @@ mod dnsimple_impl {
 
         async fn types_at(&self, zone: &str, name: &str) -> Result<Vec<String>> {
             Ok(self
-                .raw_list(zone, name, None)
+                .raw_list(zone, Some(name), None)
                 .await?
                 .into_iter()
                 .map(|r| r.record_type)
                 .collect())
+        }
+
+        async fn snapshot(&self, zone: &str) -> Result<Option<Vec<ZoneRecord>>> {
+            Ok(Some(
+                self.raw_list(zone, None, None)
+                    .await?
+                    .into_iter()
+                    .map(|r| ZoneRecord {
+                        id: r.id,
+                        name: r.name.to_ascii_lowercase(),
+                        record_type: r.record_type.to_ascii_uppercase(),
+                        content: r.content,
+                        ttl: u32::try_from(r.ttl).ok(),
+                    })
+                    .collect(),
+            ))
+        }
+
+        async fn delete(&self, zone: &str, id: u64) -> Result<()> {
+            let account = self.account().await?;
+            self.client
+                .zones()
+                .delete_zone_record(account, zone, id)
+                .await
+                .map_err(|e| map_err(&format!("deleting record id {id} in {zone}"), e))?;
+            Ok(())
         }
 
         async fn create(
@@ -595,31 +740,39 @@ mod digitalocean_impl {
         if kind != RecordKind::Cname {
             return RecordValue::parse(kind, data);
         }
+        RecordValue::parse(kind, &cname_data_full(zone, data))
+    }
+
+    /// A CNAME's data as a full name (see [`from_do_data`]).
+    fn cname_data_full(zone: &str, data: &str) -> String {
         let d = data.trim();
         let zone = zone.trim_end_matches('.');
-        let full = if d == "@" {
+        if d == "@" {
             zone.to_string()
         } else if d.ends_with('.') {
             d.to_string()
         } else {
             format!("{d}.{zone}")
-        };
-        RecordValue::parse(kind, &full)
+        }
     }
 
     impl DigitalOceanProvider {
-        /// Every record named exactly `name`, of `kind` or of any type.
+        /// Every record named exactly `name` (every record when `None`), of `kind` or of any
+        /// type.
         async fn raw_list(
             &self,
             zone: &str,
-            name: &str,
+            name: Option<&str>,
             kind: Option<RecordKind>,
         ) -> Result<Vec<DoRecord>> {
-            let want = to_do_name(name);
-            let what = format!(
-                "looking up the {} records for {want} in {zone}",
-                kind.map_or("DNS", |k| k.as_str())
-            );
+            let want = name.map(to_do_name);
+            let what = match want {
+                Some(want) => format!(
+                    "looking up the {} records for {want} in {zone}",
+                    kind.map_or("DNS", |k| k.as_str())
+                ),
+                None => format!("reading the DNS records of {zone}"),
+            };
             let mut page: u32 = 1;
             let mut out = Vec::new();
             loop {
@@ -648,7 +801,9 @@ mod digitalocean_impl {
                 }
                 let body: ListResp = resp.json().await.map_err(|e| net(&what, e))?;
                 for r in body.domain_records {
-                    if r.name == want && kind.is_none_or(|k| r.r#type == k.as_str()) {
+                    if want.is_none_or(|w| r.name == w)
+                        && kind.is_none_or(|k| r.r#type == k.as_str())
+                    {
                         out.push(r);
                     }
                 }
@@ -697,7 +852,7 @@ mod digitalocean_impl {
             kind: RecordKind,
         ) -> Result<Vec<ExistingRecord>> {
             let mut out = Vec::new();
-            for r in self.raw_list(zone, name, Some(kind)).await? {
+            for r in self.raw_list(zone, Some(name), Some(kind)).await? {
                 out.push(ExistingRecord {
                     id: u64::try_from(r.id)
                         .map_err(|_| err("it returned a record with an invalid id"))?,
@@ -711,11 +866,52 @@ mod digitalocean_impl {
 
         async fn types_at(&self, zone: &str, name: &str) -> Result<Vec<String>> {
             Ok(self
-                .raw_list(zone, name, None)
+                .raw_list(zone, Some(name), None)
                 .await?
                 .into_iter()
                 .map(|r| r.r#type)
                 .collect())
+        }
+
+        async fn snapshot(&self, zone: &str) -> Result<Option<Vec<ZoneRecord>>> {
+            let mut out = Vec::new();
+            for r in self.raw_list(zone, None, None).await? {
+                let record_type = r.r#type.to_ascii_uppercase();
+                let content = if record_type == "CNAME" {
+                    cname_data_full(zone, &r.data)
+                } else {
+                    r.data.clone()
+                };
+                out.push(ZoneRecord {
+                    id: u64::try_from(r.id)
+                        .map_err(|_| err("it returned a record with an invalid id"))?,
+                    name: if r.name == "@" {
+                        String::new()
+                    } else {
+                        r.name.to_ascii_lowercase()
+                    },
+                    record_type,
+                    content,
+                    ttl: r.ttl.and_then(|t| u32::try_from(t).ok()),
+                });
+            }
+            Ok(Some(out))
+        }
+
+        async fn delete(&self, zone: &str, id: u64) -> Result<()> {
+            let what = format!("deleting record id {id} in {zone}");
+            let url = format!("{}/v2/domains/{}/records/{}", self.api_base, zone, id);
+            let resp = self
+                .client
+                .delete(&url)
+                .bearer_auth(self.token.expose_secret())
+                .send()
+                .await
+                .map_err(|e| net(&what, e))?;
+            if !resp.status().is_success() {
+                return Err(status_err(&what, &resp));
+            }
+            Ok(())
         }
 
         async fn create(

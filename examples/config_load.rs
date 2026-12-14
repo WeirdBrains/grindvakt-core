@@ -1,9 +1,10 @@
 //! Load, validate, change and save a Grindvakt `config.toml`.
 //!
 //! `cargo run --example config_load [path/to/config.toml]`
-//! Without a path it uses the bundled v0.7.0 fixture and writes the edited copy to a temp dir.
+//! Without a path it uses the bundled v0.7.0 fixture (a 1.x single-record file) and writes
+//! the edited copy, in the 2.x `[[records]]` format, to a temp dir.
 
-use grindvakt_core::config::{AppConfig, Provider, validate};
+use grindvakt_core::config::{Config, Provider, RecordEntry};
 use std::path::PathBuf;
 
 fn main() -> grindvakt_core::Result<()> {
@@ -13,22 +14,32 @@ fn main() -> grindvakt_core::Result<()> {
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v0.7.0/config.toml")
         });
-    let mut cfg = AppConfig::load(&path)?;
-    println!("loaded {}", path.display());
-    println!("  provider: {}", cfg.provider);
-    println!("  record:   {} (ttl {})", cfg.record_fqdn(), cfg.ttl);
+    let mut cfg = Config::load(&path)?;
+    println!("loaded {} ({:?} format)", path.display(), cfg.format());
+    println!("  default provider: {}", cfg.provider);
+    for spec in cfg.specs()? {
+        println!(
+            "  record: {} {} at {} (ttl {})",
+            spec.kind(),
+            spec.fqdn,
+            spec.provider,
+            spec.ttl
+        );
+    }
     println!("  schedule: {:?}", cfg.schedule);
 
-    // Edits are plain struct updates; validate before saving.
-    cfg.provider = Provider::Digitalocean;
-    cfg.name = "@".into();
-    cfg.ttl = 600;
-    assert!(validate::is_valid_record_name(&cfg.zone, &cfg.name));
-    cfg.validate()?;
+    // Add a CNAME in the same zone, and one at another provider. add_record validates.
+    cfg.add_record(RecordEntry::cname("www", "home.example.net"))?;
+    cfg.add_record(
+        RecordEntry::cname("docs", "home.example.net")
+            .with_zone("example.org")
+            .with_provider(Provider::Digitalocean)
+            .with_ttl(600),
+    )?;
 
     let out = std::env::temp_dir().join(format!("grindvakt-core-example-{}", std::process::id()));
     let file = out.join("config.toml");
-    cfg.save(&file)?; // atomic, owner-only
+    cfg.save(&file)?; // atomic, owner-only, always the [[records]] format
     println!(
         "saved edited copy to {}:\n{}",
         file.display(),

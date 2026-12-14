@@ -4,22 +4,36 @@ use grindvakt_core::Result;
 use grindvakt_core::provider::DnsProvider;
 use grindvakt_core::record::{ExistingRecord, RecordKind, RecordValue};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Default)]
 pub struct Memory {
     pub records: Mutex<Vec<ExistingRecord>>,
     pub writes: Mutex<Vec<String>>,
+    /// When set, every write fails as if the provider were throttling.
+    pub rate_limit_writes: AtomicBool,
+    /// How many `list` calls were made.
+    pub lists: AtomicUsize,
 }
 
 impl Memory {
     pub fn with(records: Vec<ExistingRecord>) -> Self {
         Self {
             records: Mutex::new(records),
-            writes: Mutex::default(),
+            ..Self::default()
         }
     }
     pub fn writes(&self) -> Vec<String> {
         self.writes.lock().unwrap().clone()
+    }
+    fn throttled(&self) -> Result<()> {
+        if self.rate_limit_writes.load(Ordering::SeqCst) {
+            return Err(grindvakt_core::Error::RateLimited {
+                provider: "digitalocean".into(),
+                retry_after: None,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -37,6 +51,7 @@ impl DnsProvider for Memory {
         "memory"
     }
     async fn list(&self, _zone: &str, name: &str, kind: RecordKind) -> Result<Vec<ExistingRecord>> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
         Ok(self
             .records
             .lock()
@@ -47,6 +62,7 @@ impl DnsProvider for Memory {
             .collect())
     }
     async fn create(&self, _zone: &str, name: &str, value: &RecordValue, ttl: u32) -> Result<()> {
+        self.throttled()?;
         self.writes
             .lock()
             .unwrap()
@@ -57,6 +73,7 @@ impl DnsProvider for Memory {
         Ok(())
     }
     async fn update(&self, _zone: &str, id: u64, value: &RecordValue, ttl: u32) -> Result<()> {
+        self.throttled()?;
         self.writes
             .lock()
             .unwrap()
@@ -71,6 +88,11 @@ impl DnsProvider for Memory {
             r.value = value.clone();
             r.ttl = Some(ttl);
         }
+        Ok(())
+    }
+    async fn delete(&self, _zone: &str, id: u64) -> Result<()> {
+        self.writes.lock().unwrap().push(format!("delete {id}"));
+        self.records.lock().unwrap().retain(|r| r.id != id);
         Ok(())
     }
 }

@@ -7,20 +7,23 @@
 //! never creates files or takes locks that the app could notice.
 //!
 //! ```
-//! use grindvakt_core::config::AppConfig;
+//! use grindvakt_core::config::{Config, RecordEntry};
 //! use grindvakt_core::standalone::find_conflicts_in;
 //!
 //! let dir = tempfile::tempdir().unwrap();
-//! let cfg = AppConfig { zone: "example.com".into(), name: "home".into(), ..AppConfig::default() };
+//! let mut cfg = Config { zone: Some("example.com".into()), ..Config::default() };
+//! cfg.add_record(RecordEntry::a("home")).unwrap();
+//! cfg.add_record(RecordEntry::cname("www", "home.example.com")).unwrap();
 //! cfg.save(&dir.path().join("config.toml")).unwrap();
 //!
 //! let found = find_conflicts_in(&[dir.path().to_path_buf()], &["HOME.example.com."]);
 //! assert_eq!(found.len(), 1);
 //! assert_eq!(found[0].fqdn, "home.example.com");
+//! assert_eq!(find_conflicts_in(&[dir.path().to_path_buf()], &["www.example.com"]).len(), 1);
 //! assert!(find_conflicts_in(&[dir.path().to_path_buf()], &["other.example.com"]).is_empty());
 //! ```
 
-use crate::config::{AppConfig, CONFIG_FILE_NAME, Provider};
+use crate::config::{CONFIG_FILE_NAME, Config, Provider};
 use std::path::{Path, PathBuf};
 
 /// A standalone Grindvakt install that manages one of your names.
@@ -49,24 +52,30 @@ pub fn find_conflicts(fqdns: &[&str]) -> Vec<StandaloneInstall> {
     find_conflicts_in(&default_install_dirs(), fqdns)
 }
 
-/// Standalone configs in `dirs` whose record is one of `fqdns` (case-insensitive, trailing
-/// dot ignored). Unreadable or invalid configs are skipped.
+/// Standalone configs in `dirs` that manage any of `fqdns` (case-insensitive, trailing dot
+/// ignored), one entry per matching record. Both the 1.x single-record format and the
+/// `[[records]]` format are read. Unreadable or invalid configs are skipped.
 pub fn find_conflicts_in(dirs: &[PathBuf], fqdns: &[&str]) -> Vec<StandaloneInstall> {
     let wanted: Vec<String> = fqdns.iter().map(|f| canon(f)).collect();
     let mut out = Vec::new();
     for dir in dirs {
         let path = dir.join(CONFIG_FILE_NAME);
-        let Ok(cfg) = AppConfig::load(&path) else {
+        let Ok(cfg) = Config::load(&path) else {
             continue;
         };
-        let fqdn = canon(&cfg.record_fqdn());
-        if wanted.contains(&fqdn) {
-            out.push(StandaloneInstall {
-                config_path: path,
-                syncing: sync_lock_held(&fqdn),
-                fqdn,
-                provider: cfg.provider,
-            });
+        let Ok(specs) = cfg.specs() else {
+            continue;
+        };
+        for spec in specs {
+            let fqdn = canon(&spec.fqdn);
+            if wanted.contains(&fqdn) {
+                out.push(StandaloneInstall {
+                    config_path: path.clone(),
+                    syncing: sync_lock_held(dir, &fqdn),
+                    fqdn,
+                    provider: spec.provider,
+                });
+            }
         }
     }
     out
@@ -76,14 +85,21 @@ fn canon(s: &str) -> String {
     s.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// Whether the standalone app's `sync-<fqdn>` lock is held, without creating anything.
-fn sync_lock_held(fqdn: &str) -> Option<bool> {
-    let dir = crate::paths::default_lock_dir().ok()?;
-    let path = dir.join(format!(
-        "{}.lock",
-        crate::lock::sanitize_name(&format!("sync-{fqdn}"))
-    ));
-    lock_held(&path)
+/// Whether a standalone app is syncing: its data-dir lock (2.x) or its `sync-<fqdn>` lock
+/// (1.x) is held. Creates nothing.
+fn sync_lock_held(data_dir: &Path, fqdn: &str) -> Option<bool> {
+    let v2 = lock_held(&data_dir.join(crate::lock::DATA_DIR_LOCK_FILE));
+    let v1 = crate::paths::default_lock_dir().ok().and_then(|dir| {
+        lock_held(&dir.join(format!(
+            "{}.lock",
+            crate::lock::sanitize_name(&format!("sync-{fqdn}"))
+        )))
+    });
+    match (v2, v1) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), _) => Some(false),
+        _ => None,
+    }
 }
 
 fn lock_held(path: &Path) -> Option<bool> {

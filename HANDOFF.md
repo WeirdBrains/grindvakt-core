@@ -2,6 +2,25 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.0, many records in one setup
+
+**What changed**
+
+- `config::Config` replaces `AppConfig`: defaults (`provider`, `zone`, `ttl`, `[schedule]`), per-provider settings in `[providers.dnsimple]`/`[providers.digitalocean]`, and a `[[records]]` list (name, `type` a|cname, `target` or `weirdnet_link`, optional `zone`/`provider`/`ttl`). Validation refuses a name listed twice and a CNAME next to an A record at the same name; `aaaa` is refused with "not supported yet". 1.x files load as one record (`ConfigFormat::V1`); saving always writes the 2.x format (`config_version = 2`). The app decides when to save; the crate never rewrites a file on load.
+- `sync::sync_all` replaces `sync_once`/`sync_cname_once`: CNAME targets resolved first, one IPv4 lookup and only when an A record is selected, records grouped by (provider, zone) with one `SnapshotCache` read per zone, writes per record, a failure in one record never stops the others, and a provider that answers 429 has its remaining records skipped. `SyncReport` renders the summary table and gives the exit code (0 all fine, 1 some need attention, 2 nothing ran). A comment marks where an AAAA pass would flag "no IPv6".
+- `DnsProvider` gains required `delete` and optional `snapshot` (DigitalOcean and DNSimple implement both); `sync::find_for_delete` refuses to pick among duplicates. `provider::build` takes the provider kind.
+- `SingleInstanceLock::acquire_data_dir` (`sync.lock` in the data dir); `standalone::find_conflicts` reads both config formats and every record and still sees a running 1.x per-record lock.
+- Wording: "so only one remains" (was "remain"); `TokenMissing` names the command to add the token; `Locked` talks about the setup.
+- README, crate docs and the CHANGELOG (with a "Migrating from 1.x" porting guide) updated.
+
+**Commits**: the 2.0 work and this entry in one commit, then `release: v2.0.0` (tag v2.0.0).
+
+**Checks run**: `cargo fmt --check`; clippy -D warnings with all features, with no default features, and with each feature alone (dnsimple, digitalocean, public-ip, vault, standalone, weirdnet); tests with all features, no default features and the standalone/weirdnet/vault combinations; every example; doc tests; `RUSTDOCFLAGS=-D warnings cargo doc`. New tests: `tests/config_v2.rs` (parsing, defaults, migration, validation), `tests/sync_all.rs` (in-memory: partial failure, exit codes, `select`, rate limiting, dry run), `tests/mixed_providers.rs` (wiremock DigitalOcean + DNSimple in one pass with one zone read each, dry run with no writes, a rejected token, delete at both providers, duplicates refused). The Grindvakt app 2.0 was built and tested against this checkout on Linux, Windows and macOS (clippy) before release.
+
+**Not tested**: live DigitalOcean and DNSimple APIs (mocks only).
+
+**What's left**: AAAA records. **Next**: release the Grindvakt app 2.0.0, which pins `grindvakt-core =2.0.0`.
+
 ## 2026-12-14: 1.3.2 lockstep bump
 
 **What changed**: version 1.3.2 with no code changes. The Grindvakt app's 1.3.1 release failed its macOS test gate (a macOS-only test still matched the old Keychain wording), so no 1.3.1 installers were published; the app is released as 1.3.2 and this crate moves in lockstep (the app pins `grindvakt-core =X.Y.Z`, same version).

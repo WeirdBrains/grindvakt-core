@@ -85,7 +85,7 @@ pub enum Error {
     InsecurePath(String),
     /// Another process holds the single-instance lock.
     #[error(
-        "Another Grindvakt run is already working on this record ({0}). Wait for it to finish, then try again. If no other Grindvakt is running, that lock is stale and can be deleted."
+        "Another Grindvakt run is already syncing this setup ({0}). Wait for it to finish, then try again. If no other Grindvakt is running, that lock is stale and can be deleted."
     )]
     Locked(String),
     /// The password or recovery phrase is wrong, or the vault was tampered with.
@@ -109,7 +109,7 @@ pub enum Error {
     )]
     CorruptVault(String),
     /// The vault has no token stored for this provider.
-    #[error("No {} access token is stored in the vault. Add one with the provider command (grindvakt provider) and try again.", provider_label(&.0.to_string()))]
+    #[error("No {} access token is stored in the vault. Add one with: grindvakt provider token set {}", provider_label(&.0.to_string()), .0)]
     TokenMissing(Provider),
     /// A cryptographic primitive failed (for example, no system randomness).
     #[error(

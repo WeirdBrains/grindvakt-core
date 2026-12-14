@@ -99,8 +99,8 @@ async fn main() -> grindvakt_core::Result<()> {
 
 ### Your own provider
 
-`provider::DnsProvider` has a name and three async methods (`list`, `create`, `update`), with
-`Send` futures. Implement it to drive another DNS host or a fake for tests; `plan` and
+`provider::DnsProvider` has a name and four async methods (`list`, `create`, `update`,
+`delete`), with `Send` futures, plus an optional `snapshot` that reads a whole zone at once. Implement it to drive another DNS host or a fake for tests; `plan` and
 `apply` work with any implementation:
 
 ```rust
@@ -118,6 +118,9 @@ impl DnsProvider for MyHost {
     }
     async fn update(&self, zone: &str, id: u64, value: &RecordValue, ttl: u32) -> grindvakt_core::Result<()> {
         Ok(())
+    }
+    async fn delete(&self, zone: &str, id: u64) -> grindvakt_core::Result<()> {
+        Ok(()) // only called when a user asks for a record to be deleted
     }
 }
 ```
@@ -155,13 +158,85 @@ entropy). Every AEAD call binds `grindvakt-vault-v1`. All primitives come from
 every Grindvakt 0.x release in both directions; the tests prove it against fixtures written by
 Grindvakt v0.7.0.
 
+### Many records in one setup (feature `standalone`)
+
+The standalone Grindvakt app keeps any number of `A` and `CNAME` records from one
+`config.toml`. `config::Config` reads it: top-level `provider`, `zone` and `ttl` are defaults,
+each `[[records]]` entry may override them, so DNSimple and DigitalOcean records mix in one
+file, and per-provider settings live in `[providers.<name>]` tables:
+
+```toml
+config_version = 2
+provider = "digitalocean"
+zone = "example.com"
+ttl = 300
+
+[schedule]
+interval_secs = 300
+
+[providers.dnsimple]
+account_id = 12345
+
+[[records]]
+name = "home"                  # type defaults to "a": this machine's public IPv4
+
+[[records]]
+name = "www"
+type = "cname"
+target = "home.example.com"
+
+[[records]]
+name = "site"
+zone = "example.net"
+provider = "dnsimple"
+type = "cname"
+weirdnet_link = "weirdnet-morph://home.example.com/site"
+```
+
+Grindvakt 1.x files (one record with a top-level `name`) still load, as
+`ConfigFormat::V1`; `Config::save` always writes the format above, and
+`config::v1_backup_path` names the `config.toml.v1.bak` copy the app keeps when it rewrites an
+old file. Validation covers the whole file and names the record: a name listed twice, a CNAME
+next to an A record, a CNAME at the apex, a missing zone or content.
+
+`sync::sync_all` syncs the selected records in one pass: one public IPv4 lookup (only when an
+`A` record is selected), one read per zone (`provider::SnapshotCache` over
+`DnsProvider::snapshot`), one plan per zone, then one write per change. A failing record does
+not stop the others, and each gets a `RecordResult`; the `SyncReport` prints a summary table
+and gives the exit code (0 all fine, 1 some need attention, 2 nothing could run):
+
+```rust,no_run
+# #[cfg(all(feature = "standalone", feature = "digitalocean", feature = "dnsimple", feature = "public-ip"))]
+# async fn run(path: &std::path::Path, do_token: grindvakt_core::SecretString) -> grindvakt_core::Result<()> {
+use grindvakt_core::config::{Config, Provider};
+use grindvakt_core::sync::{ProviderSet, SyncMode, sync_all};
+use grindvakt_core::{Error, ip, provider};
+
+let cfg = Config::load(path)?;
+let specs = cfg.select(&["www"])?; // or &[] for every record
+let mut providers = ProviderSet::new();
+providers.insert(Provider::Digitalocean, provider::build(&cfg, Provider::Digitalocean, &do_token)?);
+providers.unavailable(Provider::Dnsimple, Error::TokenMissing(Provider::Dnsimple));
+
+let ipv4 = async || {
+    ip::discover(ip::Family::V4, &ip::Sources::default()).await?.v4
+        .ok_or_else(|| Error::NoGlobalAddress("no public IPv4".into()))
+};
+let report = sync_all(&specs, &providers, ipv4, SyncMode::DryRun).await;
+println!("{report}");
+std::process::exit(report.exit_code().into());
+# }
+```
+
+`sync::find_for_delete` finds the one provider record behind a config entry so an app can
+delete it on request (it refuses when there are duplicates); syncing itself never deletes.
+
 ### Next to a standalone Grindvakt (feature `standalone`)
 
 An app that manages `home.example.com` must not fight a standalone Grindvakt that manages the
 same name. `standalone::find_conflicts(&["home.example.com"])` reads the standalone app's
-config from its default location and reports installs that would conflict. The same feature
-holds the standalone app's own `config.toml` model (`config::AppConfig`), default paths, and
-its single-record `sync::sync_once` (an A record) and `sync::sync_cname_once` (a CNAME).
+config from its default location (either format, every record) and reports installs that
+would conflict, and whether one is syncing right now.
 
 ### CNAME content from a Weirdnet link (feature `weirdnet`)
 
@@ -187,18 +262,9 @@ let alias = Record::cname("www", target);
 # Ok::<(), grindvakt_core::Error>(())
 ```
 
-The standalone `config.toml` takes it as `record = "cname"` and a `[cname]` table with exactly
-one of `target` or `weirdnet_link`. `record` defaults to `"a"`, so existing configs are
-unchanged. Without the feature, a config with `weirdnet_link` is refused with a clear error.
-
-```toml
-zone = "example.net"
-name = "www"
-record = "cname"
-
-[cname]
-weirdnet_link = "weirdnet-morph://home.example.com/site"
-```
+In the standalone `config.toml` a record takes it as `type = "cname"` with exactly one of
+`target` or `weirdnet_link` (see above). Without the feature, a record with `weirdnet_link` is
+refused with a clear error.
 
 Each pass resolves the content again, so changing the link retargets the record. The CNAME
 rules above still apply (not at the apex, alone at its name, nothing is deleted).
@@ -213,7 +279,7 @@ All of these run offline; the provider examples start a local mock API.
 | `dns_plan_dry_run` | A, AAAA, `_dnsaddr` TXT and a `www` CNAME planned against a DNSimple mock, leaving an SPF record alone and refusing a CNAME beside an MX record |
 | `ip_discovery` | IPv4/IPv6 discovery, majority voting, `NoGlobalAddress` (`-- --live` asks the real sources) |
 | `vault_roundtrip` | create a vault, unlock by password and by recovery words, reset the password, add a token |
-| `config_load` | load, validate, edit and atomically save the standalone `config.toml` |
+| `config_load` | load a 1.x or 2.x standalone `config.toml`, add records at another zone and provider, save it in the 2.x format |
 
 ```sh
 cargo run --example embed_in_app
@@ -227,7 +293,7 @@ cargo run --example embed_in_app
 | `digitalocean` | yes | `provider::DigitalOceanProvider` (reqwest, rustls) |
 | `public-ip` | yes | `ip::discover` (reqwest, rustls) |
 | `vault` | no | `vault`: encrypted token file with password and recovery phrase |
-| `standalone` | no | `config::AppConfig`, `paths`, `sync`, `standalone::find_conflicts`, `lock::SingleInstanceLock::acquire` |
+| `standalone` | no | multi-record `config::Config`, `paths`, `sync::sync_all`, `standalone::find_conflicts`, `lock::SingleInstanceLock::acquire` |
 | `weirdnet` | no | `cname::weirdnet_link_target`, and Weirdnet links as `CnameSource` and `[cname] weirdnet_link` (weirdnet-schemes) |
 
 `default-features = false` has **no network code**: records, the planner, the provider trait,
