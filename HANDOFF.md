@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.3 lockstep bump
+
+**What changed**: version 2.0.3 with no code changes. The Grindvakt app's 2.0.2 release failed its Windows clippy gate (an import only used by a Unix-only test), so no 2.0.0 to 2.0.2 installers exist; the app ships as 2.0.3 and this crate moves in lockstep. 2.0.0 to 2.0.2 stay on crates.io unchanged.
+
+**Commits**: the `release: v2.0.3` commit (tag v2.0.3) and this entry, same push. **Checks run**: the release script's check list. **Not tested**: nothing new.
+
 ## 2026-12-14: 2.0.2 lockstep bump
 
 **What changed**: version 2.0.2 with no code changes. The Grindvakt app's 2.0.1 release stopped at its Windows test gate again (the Windows data-dir policy rejects a test's temp folder), so no 2.0.0 or 2.0.1 installers exist; the app ships as 2.0.2 and this crate moves in lockstep. 2.0.0 and 2.0.1 stay on crates.io unchanged.
