@@ -6,6 +6,12 @@ releases one for one.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-14
+
+### Added
+
+- Version bump to stay in step with Grindvakt 2.0.1, whose 2.0.0 release stopped at its Windows test gate and never published installers. No code changes since 2.0.0.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added
