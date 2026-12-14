@@ -70,7 +70,7 @@
 //! ```
 
 use crate::config::{normalize_fqdn, relative_name};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, provider_label};
 use crate::provider::DnsProvider;
 use crate::record::{ExistingRecord, Record, RecordKind, RecordValue, txt_key};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -174,6 +174,41 @@ impl fmt::Display for Plan {
     }
 }
 
+/// The records an ambiguity is about, one per line: "  - id 1: 203.0.113.7 (ttl 300)".
+fn describe_records(records: &[&ExistingRecord]) -> String {
+    records
+        .iter()
+        .map(|e| match e.ttl {
+            Some(t) => format!("  - record id {}: {} (ttl {t})", e.id, e.value),
+            None => format!("  - record id {}: {}", e.id, e.value),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The part of an ambiguity message that says why nothing changed and what to do. Grindvakt
+/// never deletes records, so the extras are removed in the provider's DNS dashboard.
+fn remedy(provider: &str, kind: RecordKind, records: &[&ExistingRecord], keep: usize) -> String {
+    let same = records.len() > 1
+        && records
+            .windows(2)
+            .all(|w| w[0].value.same_data(&w[1].value));
+    let dup = if same {
+        " They hold the same data, so a DNS lookup shows only one of them, which makes the duplicate easy to miss."
+    } else {
+        ""
+    };
+    let keep_text = if keep == 1 {
+        "only one".to_string()
+    } else {
+        format!("only {keep}")
+    };
+    format!(
+        "Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.{dup}\nTo fix it, open the {} DNS dashboard, delete the extra {kind} records so {keep_text} remain, then run the sync again.",
+        provider_label(provider)
+    )
+}
+
 /// Reads the current records for every name and type in `want` and decides what to change.
 /// Writes nothing. Fails with [`Error::InvalidRecord`] for a bad name, TTL, TXT value or
 /// CNAME target, two identical wanted records, or two wanted CNAMEs at one name.
@@ -184,7 +219,9 @@ pub async fn plan<P: DnsProvider + ?Sized>(
 ) -> Result<Plan> {
     let zone = zone.trim().trim_end_matches('.').to_string();
     if zone.is_empty() {
-        return Err(Error::InvalidRecord("zone must be set".into()));
+        return Err(Error::InvalidRecord(
+            "the zone (your domain, such as example.com) is not set".into(),
+        ));
     }
     // Normalize names and validate.
     let mut wanted = Vec::with_capacity(want.len());
@@ -197,7 +234,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
             .any(|w: &Record| w.name == r.name && w.value.same_data(&r.value))
         {
             return Err(Error::InvalidRecord(format!(
-                "{} {} is listed twice",
+                "{} {} is listed twice in the records to set; remove the duplicate",
                 r.kind(),
                 normalize_fqdn(&zone, &r.name)
             )));
@@ -208,7 +245,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
                 .any(|w: &Record| w.name == r.name && w.kind() == RecordKind::Cname)
         {
             return Err(Error::InvalidRecord(format!(
-                "CNAME {} is listed twice with different targets; a name has one CNAME",
+                "CNAME {} is listed twice with different targets; a name can have only one CNAME, so keep one",
                 normalize_fqdn(&zone, &r.name)
             )));
         }
@@ -251,10 +288,13 @@ pub async fn plan<P: DnsProvider + ?Sized>(
 
         if g.1 != RecordKind::Txt && pool.len() > members.len() {
             let reason = format!(
-                "found {} {} records for {fqdn}, expected at most {}",
+                "{} has {} {} records for {fqdn}, but Grindvakt expects at most {}:\n{}\n{}",
+                provider_label(provider.name()),
                 pool.len(),
                 g.1,
-                members.len()
+                members.len(),
+                describe_records(&pool),
+                remedy(provider.name(), g.1, &pool, members.len())
             );
             for &j in &members {
                 changes[j] = Some(Change::Ambiguous {
@@ -286,12 +326,16 @@ pub async fn plan<P: DnsProvider + ?Sized>(
         // 2./3. pair the rest
         if !rest.is_empty() && pool.len() > rest.len() {
             let reason = format!(
-                "found {} other {} records{} for {fqdn}; not sure which to replace",
+                "{} has {} other {} records{} for {fqdn} that do not match what Grindvakt wants, and only {} to set, so it cannot tell which to replace:\n{}\n{}",
+                provider_label(provider.name()),
                 pool.len(),
                 g.1,
                 g.2.as_deref()
                     .map(|k| format!(" starting {k:?}"))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                rest.len(),
+                describe_records(&pool),
+                remedy(provider.name(), g.1, &pool, rest.len())
             );
             for &j in &rest {
                 changes[j] = Some(Change::Ambiguous {
@@ -326,6 +370,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
         }
     }
     let mut conflicts: HashMap<String, String> = HashMap::new();
+    let prov = provider_label(provider.name());
     for name in &cname_names {
         let fqdn = normalize_fqdn(&zone, name);
         if let Some(kinds) = other_names.get(name) {
@@ -333,7 +378,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
             conflicts.insert(
                 name.clone(),
                 format!(
-                    "a CNAME and {} records are both wanted at {fqdn}; a CNAME must be alone at its name",
+                    "The settings ask for a CNAME and {} records at the same name, {fqdn}. A name can have a CNAME or other records, never both, so Grindvakt changed nothing. Change the settings so only one kind is wanted at that name.",
                     kinds.join("/")
                 ),
             );
@@ -351,7 +396,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
             conflicts.insert(
                 name.clone(),
                 format!(
-                    "{fqdn} already has {} records; a CNAME must be alone at its name (nothing is deleted)",
+                    "{fqdn} already has {} records at {prov}, and a CNAME must be the only record at its name, so Grindvakt did not add one and changed nothing. It never deletes records: delete those records in the {prov} DNS dashboard (or pick a different name), then run the sync again.",
                     others.join("/")
                 ),
             );
@@ -367,7 +412,7 @@ pub async fn plan<P: DnsProvider + ?Sized>(
             conflicts.insert(
                 name.clone(),
                 format!(
-                    "{fqdn} is a CNAME to {}; it cannot also have other records (nothing is deleted)",
+                    "{fqdn} is a CNAME pointing to {} at {prov}, and a CNAME must be the only record at its name, so other records cannot be added next to it. Grindvakt changed nothing and never deletes records: delete the CNAME in the {prov} DNS dashboard (or pick a different name), then run the sync again.",
                     c.value.content()
                 ),
             );
@@ -398,9 +443,16 @@ pub async fn plan<P: DnsProvider + ?Sized>(
 /// Refuses the whole plan with [`Error::Ambiguous`] before writing anything if any action is
 /// ambiguous. Stops at the first failed write; planning again shows what is left.
 pub async fn apply<P: DnsProvider + ?Sized>(provider: &P, plan: &Plan) -> Result<Vec<Action>> {
-    let reasons: Vec<String> = plan.ambiguous().map(|a| a.to_string()).collect();
+    let mut reasons: Vec<String> = Vec::new();
+    for a in plan.ambiguous() {
+        if let Change::Ambiguous { reason } = &a.change
+            && !reasons.contains(reason)
+        {
+            reasons.push(reason.clone());
+        }
+    }
     if !reasons.is_empty() {
-        return Err(Error::Ambiguous(reasons.join("; ")));
+        return Err(Error::Ambiguous(reasons.join("\n\n")));
     }
     let mut done = Vec::new();
     for a in plan.changes() {

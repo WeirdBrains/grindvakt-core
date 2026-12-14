@@ -43,17 +43,22 @@ fn config_needs_exactly_one_source() {
     let both = parse(
         "record = \"cname\"\n[cname]\ntarget = \"a.example.org\"\nweirdnet_link = \"weirdnet-morph://a.example.org/x\"",
     );
-    assert!(both.unwrap_err().to_string().contains("not both"));
+    assert!(both.unwrap_err().to_string().contains("keep only one"));
     let none = parse("record = \"cname\"\n[cname]");
     assert!(
         none.unwrap_err()
             .to_string()
-            .contains("target or weirdnet_link")
+            .contains("needs either target")
     );
     let missing = parse("record = \"cname\"");
-    assert!(missing.unwrap_err().to_string().contains("[cname] table"));
+    assert!(
+        missing
+            .unwrap_err()
+            .to_string()
+            .contains("no [cname] section")
+    );
     let stray = parse("[cname]\ntarget = \"a.example.org\"");
-    assert!(stray.unwrap_err().to_string().contains("only used with"));
+    assert!(stray.unwrap_err().to_string().contains("but record is not"));
     let unknown = parse("record = \"cname\"\n[cname]\ntarget = \"a.example.org\"\nlink = \"x\"");
     assert!(unknown.is_err());
     let kind = parse("record = \"txt\"");
@@ -65,7 +70,7 @@ fn config_refuses_apex_and_bad_targets() {
     let apex = AppConfig::from_toml_str(
         "zone = \"example.com\"\nname = \"@\"\nrecord = \"cname\"\n[cname]\ntarget = \"a.example.org\"\n[schedule]\ninterval_secs = 300\n",
     );
-    assert!(apex.unwrap_err().to_string().contains("apex"));
+    assert!(apex.unwrap_err().to_string().contains("root of the domain"));
     let bad = parse("record = \"cname\"\n[cname]\ntarget = \"nodots\"");
     assert!(bad.unwrap_err().to_string().contains("full host name"));
 }

@@ -256,12 +256,13 @@ pub fn atomic_write_private(dest: &Path, data: &[u8]) -> Result<()> {
 pub fn ensure_private_dir_with(path: &Path, _privacy: Privacy) -> Result<()> {
     // Refuse to follow symlinks
     if path.exists() {
-        let lmd =
-            fs::symlink_metadata(path).with_context(|| format!("lstat {}", path.display()))?;
+        let lmd = fs::symlink_metadata(path)
+            .with_context(|| format!("Could not check {}", path.display()))?;
         if lmd.file_type().is_symlink() {
             fs_bail!("refusing to operate on symlinked path {}", path.display());
         }
-        let md = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+        let md =
+            fs::metadata(path).with_context(|| format!("Could not check {}", path.display()))?;
         if !md.is_dir() {
             fs_bail!("{} exists and is not a directory", path.display());
         }
@@ -274,14 +275,16 @@ pub fn ensure_private_dir_with(path: &Path, _privacy: Privacy) -> Result<()> {
         let mut perms = md.permissions();
         perms.set_mode(0o700);
         fs::set_permissions(path, perms)
-            .with_context(|| format!("chmod 0700 {}", path.display()))?;
+            .with_context(|| format!("Could not make {} private", path.display()))?;
     } else {
-        fs::create_dir_all(path).with_context(|| format!("mkdir -p {}", path.display()))?;
-        let md = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+        fs::create_dir_all(path)
+            .with_context(|| format!("Could not create the folder {}", path.display()))?;
+        let md =
+            fs::metadata(path).with_context(|| format!("Could not check {}", path.display()))?;
         let mut perms = md.permissions();
         perms.set_mode(0o700);
         fs::set_permissions(path, perms)
-            .with_context(|| format!("chmod 0700 {}", path.display()))?;
+            .with_context(|| format!("Could not make {} private", path.display()))?;
     }
     Ok(())
 }
@@ -299,7 +302,8 @@ pub fn ensure_private_dir_with(path: &Path, _privacy: Privacy) -> Result<()> {
 #[cfg(unix)]
 pub fn repair_private_tree(path: &Path, _privacy: Privacy) -> Result<usize> {
     fn walk(p: &Path, n: &mut usize) -> Result<()> {
-        let md = fs::symlink_metadata(p).with_context(|| format!("lstat {}", p.display()))?;
+        let md =
+            fs::symlink_metadata(p).with_context(|| format!("Could not check {}", p.display()))?;
         if md.file_type().is_symlink() {
             fs_bail!("refusing to operate on symlinked path {}", p.display());
         }
@@ -308,11 +312,13 @@ pub fn repair_private_tree(path: &Path, _privacy: Privacy) -> Result<usize> {
         }
         let mode = if md.is_dir() { 0o700 } else { 0o600 };
         fs::set_permissions(p, fs::Permissions::from_mode(mode))
-            .with_context(|| format!("chmod {mode:o} {}", p.display()))?;
+            .with_context(|| format!("Could not set the permissions on {}", p.display()))?;
         *n += 1;
         if md.is_dir() {
-            for e in fs::read_dir(p).with_context(|| format!("read {}", p.display()))? {
-                let e = e.with_context(|| format!("read {}", p.display()))?;
+            for e in fs::read_dir(p)
+                .with_context(|| format!("Could not read the folder {}", p.display()))?
+            {
+                let e = e.with_context(|| format!("Could not read the folder {}", p.display()))?;
                 walk(&e.path(), n)?;
             }
         }
@@ -335,18 +341,18 @@ pub fn atomic_write_private_with(dest: &Path, data: &[u8], privacy: Privacy) -> 
     use tempfile::NamedTempFile;
     let parent = dest
         .parent()
-        .ok_or_else(|| fs_err!("no parent for {}", dest.display()))?;
+        .ok_or_else(|| fs_err!("{} has no containing folder", dest.display()))?;
     ensure_private_dir_with(parent, privacy)?;
     // Refuse to write through symlink destination
     if dest.exists() {
-        let lmd =
-            fs::symlink_metadata(dest).with_context(|| format!("lstat {}", dest.display()))?;
+        let lmd = fs::symlink_metadata(dest)
+            .with_context(|| format!("Could not check {}", dest.display()))?;
         if lmd.file_type().is_symlink() {
             fs_bail!("refusing to overwrite symlink {}", dest.display());
         }
     }
     let mut tmp = NamedTempFile::new_in(parent)
-        .with_context(|| format!("tempfile in {}", parent.display()))?;
+        .with_context(|| format!("Could not create a temporary file in {}", parent.display()))?;
 
     // ensure 0600 perms
     let md = tmp.as_file().metadata()?;
@@ -360,14 +366,19 @@ pub fn atomic_write_private_with(dest: &Path, data: &[u8], privacy: Privacy) -> 
 
     // Persist atomically
     let tmp_path = tmp.path().to_path_buf();
-    tmp.persist(dest)
-        .with_context(|| format!("rename {} -> {}", tmp_path.display(), dest.display()))?;
+    tmp.persist(dest).with_context(|| {
+        format!(
+            "Could not move the new file {} into place as {}",
+            tmp_path.display(),
+            dest.display()
+        )
+    })?;
 
     // fsync parent directory to ensure rename durability
     let dir_file = OpenOptions::new()
         .read(true)
         .open(parent)
-        .with_context(|| format!("open dir {}", parent.display()))?;
+        .with_context(|| format!("Could not open the folder {}", parent.display()))?;
     dir_file.sync_all().ok();
     Ok(())
 }
@@ -587,7 +598,8 @@ fn apply_sddl(path: &Path, sddl: &str, owner: Option<&str>) -> Result<()> {
 #[cfg(target_os = "windows")]
 pub fn repair_private_tree(path: &Path, privacy: Privacy) -> Result<usize> {
     fn walk(p: &Path, pol: &Policy, n: &mut usize) -> Result<()> {
-        let md = fs::symlink_metadata(p).with_context(|| format!("lstat {}", p.display()))?;
+        let md =
+            fs::symlink_metadata(p).with_context(|| format!("Could not check {}", p.display()))?;
         if (md.file_attributes() & 0x400) != 0 {
             fs_bail!("refusing to operate on reparse point {}", p.display());
         }
@@ -602,8 +614,10 @@ pub fn repair_private_tree(path: &Path, privacy: Privacy) -> Result<usize> {
         apply_sddl(p, &sddl, new_owner)?;
         *n += 1;
         if md.is_dir() {
-            for e in fs::read_dir(p).with_context(|| format!("read {}", p.display()))? {
-                let e = e.with_context(|| format!("read {}", p.display()))?;
+            for e in fs::read_dir(p)
+                .with_context(|| format!("Could not read the folder {}", p.display()))?
+            {
+                let e = e.with_context(|| format!("Could not read the folder {}", p.display()))?;
                 walk(&e.path(), pol, n)?;
             }
         }
@@ -630,7 +644,12 @@ pub fn repair_private_tree(path: &Path, privacy: Privacy) -> Result<usize> {
     }
     let mut n = 0;
     walk(path, &pol, &mut n)?;
-    verify_secure_acl(path, &pol).with_context(|| format!("insecure ACL on {}", path.display()))?;
+    verify_secure_acl(path, &pol).with_context(|| {
+        format!(
+            "The access permissions on {} are not private enough",
+            path.display()
+        )
+    })?;
     Ok(n)
 }
 
@@ -657,7 +676,8 @@ pub fn ensure_private_dir_with(path: &Path, privacy: Privacy) -> Result<()> {
 fn ensure_dir_policy(path: &Path, pol: &Policy) -> Result<()> {
     // Reject reparse points on the path itself
     if path.exists() {
-        let md = fs::symlink_metadata(path).with_context(|| format!("lstat {}", path.display()))?;
+        let md = fs::symlink_metadata(path)
+            .with_context(|| format!("Could not check {}", path.display()))?;
         // On Windows, junctions/symlinks are reparse points, not always is_symlink(), so check attribute
         if (md.file_attributes() & 0x400) != 0 {
             fs_bail!("refusing to operate on reparse point {}", path.display());
@@ -674,7 +694,7 @@ fn ensure_dir_policy(path: &Path, pol: &Policy) -> Result<()> {
         }
         if ancestor.exists() {
             let md = fs::symlink_metadata(ancestor)
-                .with_context(|| format!("lstat {}", ancestor.display()))?;
+                .with_context(|| format!("Could not check {}", ancestor.display()))?;
             if (md.file_attributes() & 0x400) != 0 {
                 fs_bail!(
                     "refusing to operate under reparse point ancestor {}",
@@ -685,7 +705,7 @@ fn ensure_dir_policy(path: &Path, pol: &Policy) -> Result<()> {
     }
     let parent = path
         .parent()
-        .ok_or_else(|| fs_err!("no parent for {}", path.display()))?;
+        .ok_or_else(|| fs_err!("{} has no containing folder", path.display()))?;
     if !parent.exists() {
         ensure_dir_policy(parent, pol)?; // recurse upward first
     }
@@ -709,7 +729,12 @@ fn ensure_dir_policy(path: &Path, pol: &Policy) -> Result<()> {
         }
     }
     // Always verify target ACL after creation (or if a racer created it)
-    verify_secure_acl(path, pol).with_context(|| format!("insecure ACL on {}", path.display()))
+    verify_secure_acl(path, pol).with_context(|| {
+        format!(
+            "The access permissions on {} are not private enough",
+            path.display()
+        )
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -725,10 +750,19 @@ fn verify_or_tighten(path: &Path, pol: &Policy) -> Result<()> {
                     .is_some_and(|o| pol.owners().contains(&o)) =>
         {
             apply_dir_dacl(path, pol)?;
-            verify_secure_acl(path, pol)
-                .with_context(|| format!("insecure ACL on {}", path.display()))
+            verify_secure_acl(path, pol).with_context(|| {
+                format!(
+                    "The access permissions on {} are not private enough",
+                    path.display()
+                )
+            })
         }
-        Err(e) => Err(e).with_context(|| format!("insecure ACL on {}", path.display())),
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "The access permissions on {} are not private enough",
+                path.display()
+            )
+        }),
     }
 }
 
@@ -738,11 +772,12 @@ pub fn atomic_write_private_with(dest: &Path, data: &[u8], privacy: Privacy) -> 
     let pol = Policy::new(privacy)?;
     let parent = dest
         .parent()
-        .ok_or_else(|| fs_err!("no parent for {}", dest.display()))?;
+        .ok_or_else(|| fs_err!("{} has no containing folder", dest.display()))?;
     ensure_dir_policy(parent, &pol)?;
     // Refuse to write through symlink/reparse destination
     if dest.exists() {
-        let md = fs::symlink_metadata(dest).with_context(|| format!("lstat {}", dest.display()))?;
+        let md = fs::symlink_metadata(dest)
+            .with_context(|| format!("Could not check {}", dest.display()))?;
         #[allow(deprecated)]
         if md.file_type().is_symlink()
             || (std::os::windows::fs::MetadataExt::file_attributes(&md) & 0x400) != 0
@@ -810,7 +845,14 @@ pub(crate) fn atomic_write_private_with_tmp(
             PCWSTR::from_raw(dest_w.as_ptr()),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
-        .map_err(|e| fs_err!("rename {} -> {}: {}", tmp_path.display(), dest.display(), e))?;
+        .map_err(|e| {
+            fs_err!(
+                "Could not move the new file {} into place as {}: {}",
+                tmp_path.display(),
+                dest.display(),
+                e
+            )
+        })?;
         tmp_guard.disarm();
     }
     Ok(())

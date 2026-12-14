@@ -284,12 +284,13 @@ pub async fn sync_cname_once<P: DnsProvider + ?Sized>(
     mode: SyncMode,
 ) -> Result<CnameOutcome> {
     if cfg.record != RecordType::Cname {
-        return Err(Error::Config("config is not record = \"cname\"".into()));
+        return Err(Error::Config(
+            "the settings are for an A record, not a CNAME (record is not \"cname\")".into(),
+        ));
     }
-    let content = cfg
-        .cname
-        .as_ref()
-        .ok_or_else(|| Error::Config("record = \"cname\" needs a [cname] table".into()))?;
+    let content = cfg.cname.as_ref().ok_or_else(|| {
+        Error::Config("record is \"cname\" but there is no [cname] section in the settings".into())
+    })?;
     let target = content.source()?.target()?;
     let fqdn = cfg.record_fqdn();
     let ttl = cfg.ttl;

@@ -274,5 +274,9 @@ async fn pagination_cap() {
         .list("example.com", "www", RecordKind::A)
         .await
         .unwrap_err();
-    assert!(e.to_string().contains("pagination exceeded"), "{e}");
+    assert!(
+        e.to_string()
+            .contains("more records than Grindvakt will read"),
+        "{e}"
+    );
 }

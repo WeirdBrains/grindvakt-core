@@ -99,7 +99,7 @@ async fn records_where_a_cname_exists_are_refused() {
             panic!("{want:?}: {p}")
         };
         assert!(
-            reason.contains("is a CNAME to elsewhere.example.net"),
+            reason.contains("is a CNAME pointing to elsewhere.example.net"),
             "{reason}"
         );
         assert!(matches!(apply(&zone, &p).await, Err(Error::Ambiguous(_))));

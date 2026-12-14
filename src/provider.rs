@@ -117,7 +117,7 @@ impl AnyProvider {
             )?)),
             #[allow(unreachable_patterns)]
             other => Err(Error::Config(format!(
-                "grindvakt-core was built without the {other} feature"
+                "this build of Grindvakt does not include support for {other}; use a build that does, or pick another provider"
             ))),
         }
     }
@@ -218,22 +218,29 @@ mod dnsimple_impl {
         match e {
             DNSimpleError::Unauthorized => Error::Auth {
                 provider: NAME.into(),
-                message: format!("{what}: token rejected"),
+                message: format!("it answered 401 (unauthorized) while {what}"),
             },
             DNSimpleError::Forbidden(m) => Error::Auth {
                 provider: NAME.into(),
-                message: format!("{what}: {m}"),
+                message: format!("it refused access (403: {m}) while {what}"),
             },
             DNSimpleError::PaymentRequired => Error::Auth {
                 provider: NAME.into(),
-                message: format!("{what}: account not subscribed or not in good standing"),
+                message: format!(
+                    "the DNSimple account is not subscribed or not in good standing (402) while {what}"
+                ),
             },
             DNSimpleError::TooManyRequests => Error::RateLimited {
                 provider: NAME.into(),
                 retry_after: None,
             },
-            DNSimpleError::Network(m) => Error::Network(format!("{NAME} {what}: {m}")),
-            other => err(format!("{what}: {other}")),
+            DNSimpleError::Network(m) => {
+                Error::Network(format!("DNSimple did not answer while {what} ({m})"))
+            }
+            DNSimpleError::NotFound(m) => err(format!(
+                "it could not find what Grindvakt asked for while {what} (404: {m}); check that the domain is added to this DNSimple account and spelled correctly"
+            )),
+            other => err(format!("an unexpected problem while {what}: {other}")),
         }
     }
 
@@ -263,7 +270,7 @@ mod dnsimple_impl {
             account_id: Option<u64>,
         ) -> Result<Self> {
             let mut client = new_client(sandbox, token.expose_secret().to_string())
-                .map_err(|e| err(format!("create client: {e}")))?;
+                .map_err(|e| err(format!("could not set up the connection: {e}")))?;
             if let Some(base) = base_url {
                 client.set_base_url(base);
             }
@@ -276,11 +283,15 @@ mod dnsimple_impl {
             }
             let resp = with_retries(|| async { self.client.identity().whoami().await })
                 .await
-                .map_err(|e| map_err("whoami", e))?;
-            let data = resp.data.ok_or_else(|| err("whoami returned no data"))?;
+                .map_err(|e| {
+                    map_err("finding out which DNSimple account the token belongs to", e)
+                })?;
+            let data = resp
+                .data
+                .ok_or_else(|| err("it did not say which account the token belongs to"))?;
             data.account.map(|a| a.id).ok_or_else(|| {
                 Error::Config(
-                    "DNSimple whoami did not include an account id; set account_id".into(),
+                    "DNSimple did not say which account the token belongs to; set account_id in the settings".into(),
                 )
             })
         }
@@ -293,6 +304,11 @@ mod dnsimple_impl {
             kind: Option<RecordKind>,
         ) -> Result<Vec<ZoneRecord>> {
             let account = self.account().await?;
+            let what = format!(
+                "looking up the {} records for {} in {zone}",
+                kind.map_or("DNS", |k| k.as_str()),
+                if name.is_empty() { "@" } else { name }
+            );
             let mut page: u32 = 1;
             let mut out = Vec::new();
             loop {
@@ -318,13 +334,17 @@ mod dnsimple_impl {
                         .await
                 })
                 .await
-                .map_err(|e| map_err(&format!("list_zone_records page {page}"), e))?;
+                .map_err(|e| map_err(&what, e))?;
                 for r in resp.data.unwrap_or_default() {
                     if r.name == name && kind.is_none_or(|k| r.record_type == k.as_str()) {
                         out.push(r);
                     }
                 }
-                let pagination = resp.pagination.ok_or_else(|| err("missing pagination"))?;
+                let pagination = resp.pagination.ok_or_else(|| {
+                    err(format!(
+                        "its answer did not say how many pages of records there are while {what}"
+                    ))
+                })?;
                 if u64::from(page) >= pagination.total_pages {
                     break;
                 }
@@ -386,7 +406,12 @@ mod dnsimple_impl {
                 .zones()
                 .create_zone_record(account, zone, payload)
                 .await
-                .map_err(|e| map_err(&format!("create {} {name:?}", value.kind()), e))?;
+                .map_err(|e| {
+                    map_err(
+                        &format!("creating the {} record {name:?} in {zone}", value.kind()),
+                        e,
+                    )
+                })?;
             Ok(())
         }
 
@@ -403,7 +428,7 @@ mod dnsimple_impl {
                 .zones()
                 .update_zone_record(account, zone, id, payload)
                 .await
-                .map_err(|e| map_err(&format!("update record id={id}"), e))?;
+                .map_err(|e| map_err(&format!("updating record id {id} in {zone}"), e))?;
             Ok(())
         }
     }
@@ -459,9 +484,11 @@ mod digitalocean_impl {
     fn net(what: &str, e: reqwest::Error) -> Error {
         let e = e.without_url();
         if e.is_decode() {
-            err(format!("{what}: {e}"))
+            err(format!(
+                "it sent an answer Grindvakt could not read while {what} ({e})"
+            ))
         } else {
-            Error::Network(format!("{NAME} {what}: {e}"))
+            Error::Network(format!("DigitalOcean did not answer while {what} ({e})"))
         }
     }
 
@@ -471,7 +498,7 @@ mod digitalocean_impl {
         match status {
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::Auth {
                 provider: NAME.into(),
-                message: format!("{what}: {status}"),
+                message: format!("it answered {status} while {what}"),
             },
             StatusCode::TOO_MANY_REQUESTS => {
                 let h = resp.headers();
@@ -498,7 +525,12 @@ mod digitalocean_impl {
                     retry_after: secs.map(Duration::from_secs),
                 }
             }
-            s => err(format!("{what}: unexpected status {s}")),
+            StatusCode::NOT_FOUND => err(format!(
+                "it answered 404 (not found) while {what}; check that the domain is added to this DigitalOcean account and spelled correctly"
+            )),
+            s => err(format!(
+                "it answered with the unexpected status {s} while {what}"
+            )),
         }
     }
 
@@ -584,11 +616,17 @@ mod digitalocean_impl {
             kind: Option<RecordKind>,
         ) -> Result<Vec<DoRecord>> {
             let want = to_do_name(name);
+            let what = format!(
+                "looking up the {} records for {want} in {zone}",
+                kind.map_or("DNS", |k| k.as_str())
+            );
             let mut page: u32 = 1;
             let mut out = Vec::new();
             loop {
                 if page > MAX_PAGES {
-                    return Err(err("list: pagination exceeded safety cap"));
+                    return Err(err(
+                        "the domain has more records than Grindvakt will read (over 10,000)",
+                    ));
                 }
                 let mut url = format!(
                     "{}/v2/domains/{}/records?page={}&per_page=200",
@@ -604,11 +642,11 @@ mod digitalocean_impl {
                     .bearer_auth(self.token.expose_secret())
                     .send()
                     .await
-                    .map_err(|e| net("list", e))?;
+                    .map_err(|e| net(&what, e))?;
                 if !resp.status().is_success() {
-                    return Err(status_err("list", &resp));
+                    return Err(status_err(&what, &resp));
                 }
-                let body: ListResp = resp.json().await.map_err(|e| net("parse list", e))?;
+                let body: ListResp = resp.json().await.map_err(|e| net(&what, e))?;
                 for r in body.domain_records {
                     if r.name == want && kind.is_none_or(|k| r.r#type == k.as_str()) {
                         out.push(r);
@@ -633,7 +671,7 @@ mod digitalocean_impl {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .build()
-                .map_err(|e| err(format!("http client: {e}")))?;
+                .map_err(|e| err(format!("could not set up the connection: {e}")))?;
             Ok(Self {
                 client,
                 api_base: base_url
@@ -661,7 +699,8 @@ mod digitalocean_impl {
             let mut out = Vec::new();
             for r in self.raw_list(zone, name, Some(kind)).await? {
                 out.push(ExistingRecord {
-                    id: u64::try_from(r.id).map_err(|_| err("negative record id"))?,
+                    id: u64::try_from(r.id)
+                        .map_err(|_| err("it returned a record with an invalid id"))?,
                     name: name.to_string(),
                     value: from_do_data(zone, kind, &r.data)?,
                     ttl: r.ttl.and_then(|t| u32::try_from(t).ok()),
@@ -700,9 +739,17 @@ mod digitalocean_impl {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| net("create", e))?;
+                .map_err(|e| {
+                    net(
+                        &format!("creating the {} record {name:?} in {zone}", value.kind()),
+                        e,
+                    )
+                })?;
             if !resp.status().is_success() {
-                return Err(status_err("create", &resp));
+                return Err(status_err(
+                    &format!("creating the {} record {name:?} in {zone}", value.kind()),
+                    &resp,
+                ));
             }
             Ok(())
         }
@@ -717,9 +764,12 @@ mod digitalocean_impl {
                 .json(&body)
                 .send()
                 .await
-                .map_err(|e| net("update", e))?;
+                .map_err(|e| net(&format!("updating record id {id} in {zone}"), e))?;
             if !resp.status().is_success() {
-                return Err(status_err("update", &resp));
+                return Err(status_err(
+                    &format!("updating record id {id} in {zone}"),
+                    &resp,
+                ));
             }
             Ok(())
         }

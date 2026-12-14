@@ -148,14 +148,14 @@ pub fn decide(answers: &[Answer]) -> Verdict {
         return if answers.iter().all(|a| *a == Answer::Failed) {
             Verdict::Unreachable
         } else {
-            Verdict::Disagree("no source returned an address".into())
+            Verdict::Disagree("none of the lookup services returned an address".into())
         };
     }
     match votes.iter().find(|(_, c)| **c >= 2 && **c > answered / 2) {
         Some((ip, _)) if is_global(*ip) => Verdict::Found(*ip),
         Some((ip, _)) => Verdict::NotGlobal(*ip),
         None => Verdict::Disagree(format!(
-            "{answered} source(s) answered with {} different address(es); a strict majority of at least 2 is required",
+            "{answered} lookup service(s) answered with {} different addresses, and at least 2 must agree",
             votes.len()
         )),
     }
@@ -191,15 +191,17 @@ pub fn combine(v4: Option<Verdict>, v6: Option<Verdict>) -> Result<Discovered> {
     }
     let v4_unreachable = matches!(v4, Some(Verdict::Unreachable));
     if v4_unreachable && verdicts.iter().all(|(_, v)| **v == Verdict::Unreachable) {
-        return Err(Error::Network("no address source could be reached".into()));
+        return Err(Error::Network(
+            "none of the public-address lookup services answered".into(),
+        ));
     }
     let detail: Vec<String> = verdicts
         .iter()
         .map(|(n, v)| match v {
             Verdict::NotGlobal(ip) => {
-                format!("{n} sources see {ip}, which is not globally routable")
+                format!("the lookup services see {n} address {ip}, which is private, shared or reserved rather than a public internet address, so it cannot be published in DNS")
             }
-            Verdict::Unreachable => format!("no {n} connectivity"),
+            Verdict::Unreachable => format!("this computer has no working {n} internet connection"),
             other => format!("{n}: {other:?}"),
         })
         .collect();
@@ -314,7 +316,7 @@ pub fn require_global(ip: IpAddr) -> Result<IpAddr> {
         Ok(ip)
     } else {
         Err(Error::NoGlobalAddress(format!(
-            "{ip} is not globally routable"
+            "{ip} is not a public internet address (it is private, shared or reserved)"
         )))
     }
 }

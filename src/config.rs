@@ -33,8 +33,6 @@
 //! weirdnet_link = "weirdnet-morph://home.example.com/site"
 //! ```
 
-#[cfg(feature = "standalone")]
-use crate::error::IoContext;
 use crate::error::{Error, Result};
 #[cfg(feature = "standalone")]
 use crate::fs::{Privacy, atomic_write_private_with};
@@ -87,7 +85,7 @@ impl FromStr for Provider {
             "dnsimple" => Ok(Provider::Dnsimple),
             "digitalocean" => Ok(Provider::Digitalocean),
             other => Err(Error::Config(format!(
-                "unsupported provider {other:?}; choose dnsimple or digitalocean"
+                "{other:?} is not a DNS provider Grindvakt supports; choose dnsimple or digitalocean"
             ))),
         }
     }
@@ -156,7 +154,7 @@ impl FromStr for RecordType {
             "a" => Ok(RecordType::A),
             "cname" => Ok(RecordType::Cname),
             other => Err(Error::Config(format!(
-                "unsupported record type {other:?}; choose a or cname"
+                "{other:?} is not a record type Grindvakt can manage; set record to \"a\" or \"cname\""
             ))),
         }
     }
@@ -185,10 +183,10 @@ impl CnameConfig {
             (Some(t), None) => Ok(crate::cname::CnameSource::Target(t.clone())),
             (None, Some(l)) => Ok(crate::cname::CnameSource::WeirdnetLink(l.clone())),
             (None, None) => Err(Error::Config(
-                "[cname] needs one of target or weirdnet_link".into(),
+                "the [cname] section needs either target (a host name such as home.example.com) or weirdnet_link".into(),
             )),
             (Some(_), Some(_)) => Err(Error::Config(
-                "[cname] takes either target or weirdnet_link, not both".into(),
+                "the [cname] section has both target and weirdnet_link; keep only one of them".into(),
             )),
         }
     }
@@ -263,35 +261,39 @@ impl AppConfig {
     /// (Calendar expressions are checked by the app that runs them.)
     pub fn validate(&self) -> Result<()> {
         if self.ttl < MIN_TTL {
-            return Err(Error::Config(format!("ttl must be >= {MIN_TTL}")));
+            return Err(Error::Config(format!(
+                "ttl (how long DNS answers may be cached) must be at least {MIN_TTL} seconds"
+            )));
         }
         if self.zone.trim().is_empty() {
-            return Err(Error::Config("zone must be set".into()));
+            return Err(Error::Config(
+                "zone is empty; set it to your domain, such as example.com".into(),
+            ));
         }
         if self.name.trim().is_empty() {
-            return Err(Error::Config("name must be set".into()));
+            return Err(Error::Config("name is empty; set it to the host to keep updated, such as home (for home.example.com)".into()));
         }
         if self.schedule.calendar.is_none() && self.schedule.interval_secs.is_none() {
             return Err(Error::Config(
-                "schedule must set either calendar or interval_secs".into(),
+                "the [schedule] section must set either calendar or interval_secs, so Grindvakt knows how often to sync".into(),
             ));
         }
         if !crate::record::is_valid_name(&self.zone, &self.name) {
             return Err(Error::Config(format!(
-                "{:?} is not a valid record name",
+                "{:?} is not a valid record name; use letters, digits and hyphens, such as \"home\"",
                 self.name
             )));
         }
         match (self.record, &self.cname) {
             (RecordType::A, Some(_)) => {
                 return Err(Error::Config(
-                    "[cname] is only used with record = \"cname\"".into(),
+                    "the settings have a [cname] section but record is not \"cname\"; remove the section or set record = \"cname\"".into(),
                 ));
             }
             (RecordType::A, None) => {}
             (RecordType::Cname, None) => {
                 return Err(Error::Config(
-                    "record = \"cname\" needs a [cname] table with target or weirdnet_link".into(),
+                    "record is \"cname\" but there is no [cname] section; add one with target or weirdnet_link".into(),
                 ));
             }
             (RecordType::Cname, Some(c)) => {
@@ -300,12 +302,12 @@ impl AppConfig {
                     .eq_ignore_ascii_case(self.zone.trim_end_matches('.'))
                 {
                     return Err(Error::Config(
-                        "a CNAME cannot be at the zone apex; set a name such as www".into(),
+                        "a CNAME cannot be at the root of the domain; set name to a subdomain such as www".into(),
                     ));
                 }
                 c.source()?
                     .target()
-                    .map_err(|e| Error::Config(e.to_string()))?;
+                    .map_err(|e| Error::Config(inner_config_message(e)))?;
             }
         }
         Ok(())
@@ -318,7 +320,8 @@ impl AppConfig {
 
     /// Parses and validates TOML.
     pub fn from_toml_str(text: &str) -> Result<Self> {
-        let cfg: AppConfig = toml::from_str(text).map_err(|e| Error::Config(e.to_string()))?;
+        let cfg: AppConfig = toml::from_str(text)
+            .map_err(|e| Error::Config(format!("the settings could not be read: {e}")))?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -330,9 +333,26 @@ impl AppConfig {
 
     /// Reads, parses and validates a config file.
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path).ctx(|| format!("reading {}", path.display()))?;
-        Self::from_toml_str(&text)
-            .map_err(|e| Error::Config(format!("parsing {}: {e}", path.display())))
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::Config(format!(
+                    "there is no settings file at {}; run grindvakt init to create one",
+                    path.display()
+                ))
+            } else {
+                Error::io(
+                    format!("Could not read the settings file {}", path.display()),
+                    e,
+                )
+            }
+        })?;
+        Self::from_toml_str(&text).map_err(|e| {
+            Error::Config(format!(
+                "{} is not usable: {}",
+                path.display(),
+                inner_config_message(e)
+            ))
+        })
     }
 
     /// Writes the config atomically, private to the current user
@@ -441,5 +461,15 @@ pub mod validate {
             return true;
         }
         is_valid_fqdn(n) && n.ends_with(zone.trim_end_matches('.'))
+    }
+}
+
+/// The bare message of a [Error::Config], so nesting settings errors does not repeat the
+/// "problem with the settings" lead-in.
+#[cfg(feature = "standalone")]
+fn inner_config_message(e: Error) -> String {
+    match e {
+        Error::Config(m) => m,
+        other => other.to_string(),
     }
 }

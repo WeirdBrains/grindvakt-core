@@ -105,7 +105,7 @@ pub mod sync;
 #[cfg_attr(docsrs, doc(cfg(feature = "vault")))]
 pub mod vault;
 
-pub use error::{Error, Result};
+pub use error::{Error, Result, provider_label};
 pub use plan::{apply, plan};
 /// Re-exported so callers use the same secret type as the providers and vault.
 pub use secrecy::{ExposeSecret, SecretString};

@@ -27,7 +27,12 @@ impl SingleInstanceLock {
     /// Fails with [`Error::Locked`] if another holder has it.
     pub fn acquire_at(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).ctx(|| format!("mkdir -p {}", parent.display()))?;
+            fs::create_dir_all(parent).ctx(|| {
+                format!(
+                    "Could not create the folder {} for Grindvakt's lock file",
+                    parent.display()
+                )
+            })?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -40,14 +45,14 @@ impl SingleInstanceLock {
             .write(true)
             .truncate(false)
             .open(path)
-            .ctx(|| format!("open lock {}", path.display()))?;
+            .ctx(|| format!("Could not open the lock file {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
         file.try_lock_exclusive()
-            .map_err(|_| Error::Locked(format!("lock {}", path.display())))?;
+            .map_err(|_| Error::Locked(format!("lock file {}", path.display())))?;
         Ok(Self {
             file,
             path: path.to_path_buf(),

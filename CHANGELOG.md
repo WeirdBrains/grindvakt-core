@@ -6,6 +6,16 @@ releases one for one.
 
 ## [Unreleased]
 
+### Added
+
+- `provider_label`: the provider's name as people write it (`DNSimple`, `DigitalOcean`), used in messages.
+
+### Changed
+
+- Every error message now reads as plain sentences for the person running the app: what went wrong, where (provider, domain, record, file) and what to do next. No message contains a token, password or recovery word. This covers all `Error` variants, the DNSimple and DigitalOcean providers (401, 402, 403, 404, 429, 5xx and network failures now say what Grindvakt was doing, such as "looking up the A records for www in example.com"), settings loading and validation (a missing settings file says to run `grindvakt init`), the public IP lookup, CNAME and Weirdnet link parsing, record validation, the vault (wrong password, damaged file, missing token) and file-permission checks.
+- Ambiguity refusals name the provider, say how many records of that type exist for the name, list every record's id, value and TTL, say that Grindvakt will not pick one to overwrite, and tell you to delete the extras in the provider's DNS dashboard and sync again. Identical duplicates are called out, because a DNS lookup shows only one of them. CNAME conflicts say what to delete. `apply` returns that text alone as `Error::Ambiguous`, without the earlier "ambiguous A name:" prefix.
+- `Error::Ambiguous` now displays its message as is, with no "refusing to modify records:" prefix.
+
 ## [1.3.0] - 2026-11-20
 
 ### Added

@@ -108,6 +108,30 @@ async fn ambiguity_rules() {
     )
     .await
     .unwrap();
+    let Change::Ambiguous { reason } = &p.actions[0].change else {
+        panic!("{p}");
+    };
+    assert!(
+        reason.starts_with(
+            "memory has 2 A records for home.example.com, but Grindvakt expects at most 1:\n"
+        ),
+        "{reason}"
+    );
+    assert!(
+        reason.contains(
+            "  - record id 1: 203.0.113.7 (ttl 300)\n  - record id 2: 203.0.113.8 (ttl 300)"
+        ),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("will not choose one to overwrite"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("delete the extra A records so only one remain"),
+        "{reason}"
+    );
+    assert!(!reason.contains("same data"), "{reason}");
     assert!(matches!(p.actions[0].change, Change::Ambiguous { .. }));
     assert!(
         matches!(p.actions[1].change, Change::Ambiguous { .. }),

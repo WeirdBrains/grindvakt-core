@@ -39,7 +39,7 @@
 //! ```
 
 use crate::config::Provider;
-use crate::error::{Error, IoContext, Result};
+use crate::error::{Error, Result};
 use crate::fs::{Privacy, atomic_write_private_with};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -129,7 +129,7 @@ impl KdfParams {
             || !KDF_PARALLELISM.contains(&self.parallelism)
         {
             return Err(Error::UnsupportedVault(
-                "vault KDF parameters out of bounds".into(),
+                "its password-hashing settings are outside the range Grindvakt accepts".into(),
             ));
         }
         Ok(())
@@ -145,7 +145,7 @@ impl Dek {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() != 32 {
             return Err(Error::Crypto(format!(
-                "DEK must be 32 bytes, got {}",
+                "the stored data key is {} bytes long but must be 32",
                 bytes.len()
             )));
         }
@@ -185,7 +185,7 @@ impl RecoveryPhrase {
     /// Parses 24 words (any case and spacing; the BIP39 checksum is checked).
     pub fn parse(text: &str) -> Result<Self> {
         let entropy = words::from_words(text).map_err(|_| {
-            Error::InvalidRecoveryPhrase("expected 24 valid BIP39 English words".into())
+            Error::InvalidRecoveryPhrase("it must be exactly 24 words from the standard English BIP39 word list; check for typos or a missing word".into())
         })?;
         let words = words::to_words(&entropy)?;
         Ok(Self {
@@ -275,8 +275,9 @@ impl Tokens {
     }
 
     fn from_json(bytes: &[u8]) -> Result<Self> {
-        let wire: SecretsWire = serde_json::from_slice(bytes)
-            .map_err(|_| Error::CorruptVault("could not parse decrypted secrets".into()))?;
+        let wire: SecretsWire = serde_json::from_slice(bytes).map_err(|_| {
+            Error::CorruptVault("the decrypted secrets section is not valid".into())
+        })?;
         let t = Tokens {
             dnsimple: wire.dnsimple_token.clone().map(SecretString::from),
             digitalocean: wire.digitalocean_token.clone().map(SecretString::from),
@@ -383,7 +384,7 @@ impl Vault {
     pub fn from_file(file: VaultFile) -> Result<Vault> {
         if file.version != VAULT_VERSION {
             return Err(Error::UnsupportedVault(format!(
-                "unsupported vault version {}",
+                "it is vault format version {}, but this Grindvakt understands version {VAULT_VERSION}",
                 file.version
             )));
         }
@@ -394,7 +395,7 @@ impl Vault {
     /// Parses vault JSON.
     pub fn from_json(text: &str) -> Result<Vault> {
         let file: VaultFile = serde_json::from_str(text)
-            .map_err(|e| Error::CorruptVault(format!("parse vault: {e}")))?;
+            .map_err(|e| Error::CorruptVault(format!("the file is not valid vault data: {e}")))?;
         Self::from_file(file)
     }
 
@@ -405,8 +406,19 @@ impl Vault {
 
     /// Reads a vault file.
     pub fn load(path: &Path) -> Result<Vault> {
-        let text =
-            std::fs::read_to_string(path).ctx(|| format!("read vault {}", path.display()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::Config(format!(
+                    "there is no vault at {}; run grindvakt init to create one",
+                    path.display()
+                ))
+            } else {
+                Error::io(
+                    format!("Could not read the vault file {}", path.display()),
+                    e,
+                )
+            }
+        })?;
         Self::from_json(&text)
     }
 
@@ -454,7 +466,9 @@ impl Vault {
             "secrets_aead_ciphertext",
         )?;
         if nonce.len() != NONCE_LEN {
-            return Err(Error::CorruptVault("secrets nonce must be 24 bytes".into()));
+            return Err(Error::CorruptVault(
+                "the secrets section has a malformed nonce (the wrong length)".into(),
+            ));
         }
         let sealed = Sealed {
             nonce: hex(&nonce),
@@ -550,7 +564,9 @@ fn seal_blob(key: &Key32, plaintext: &[u8]) -> Result<Vec<u8>> {
 fn open_dek(key: &Key32, wrapped_b64: &str) -> Result<Dek> {
     let blob = b64(wrapped_b64, "wrapped DEK")?;
     if blob.len() < NONCE_LEN + TAG_LEN {
-        return Err(Error::CorruptVault("wrapped DEK too short".into()));
+        return Err(Error::CorruptVault(
+            "the wrapped data key is too short".into(),
+        ));
     }
     let (nonce, ct) = blob.split_at(NONCE_LEN);
     let pt = aead::open(
@@ -561,12 +577,13 @@ fn open_dek(key: &Key32, wrapped_b64: &str) -> Result<Dek> {
         },
         AAD_CONTEXT.as_bytes(),
     )?;
-    Dek::from_bytes(&pt).map_err(|_| Error::CorruptVault("wrapped DEK has the wrong length".into()))
+    Dek::from_bytes(&pt)
+        .map_err(|_| Error::CorruptVault("the wrapped data key has the wrong length".into()))
 }
 
 fn b64(s: &str, what: &str) -> Result<Vec<u8>> {
     B64.decode(s)
-        .map_err(|_| Error::CorruptVault(format!("{what} is not valid base64")))
+        .map_err(|_| Error::CorruptVault(format!("{what} is not valid base64 text")))
 }
 
 fn hex(b: &[u8]) -> String {

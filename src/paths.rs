@@ -32,8 +32,11 @@ pub fn default_lock_dir() -> Result<PathBuf> {
         if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
             return Ok(Path::new(&dir).join("grindvakt"));
         }
-        let base = directories::BaseDirs::new()
-            .ok_or_else(|| Error::Config("cannot resolve base dirs".into()))?;
+        let base = directories::BaseDirs::new().ok_or_else(|| {
+            Error::Config(
+                "Grindvakt could not find your user folders (is the HOME variable set?)".into(),
+            )
+        })?;
         Ok(base.cache_dir().join("grindvakt").join("run"))
     }
 }
@@ -53,7 +56,11 @@ pub fn vault_file(data_dir: &Path) -> PathBuf {
 fn home() -> Result<PathBuf> {
     directories::UserDirs::new()
         .map(|u| u.home_dir().to_path_buf())
-        .ok_or_else(|| Error::Config("could not resolve home directory".into()))
+        .ok_or_else(|| {
+            Error::Config(
+                "Grindvakt could not find your home folder (is the HOME variable set?)".into(),
+            )
+        })
 }
 
 #[cfg(windows)]

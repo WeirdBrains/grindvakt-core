@@ -111,10 +111,10 @@ impl RecordValue {
         let c = content.trim();
         match kind {
             RecordKind::A => c.parse().map(RecordValue::A).map_err(|_| {
-                Error::InvalidRecord(format!("not an IPv4 address in A record: {c:?}"))
+                Error::InvalidRecord(format!("{c:?} is not a valid IPv4 address for an A record (expected something like 203.0.113.7)"))
             }),
             RecordKind::Aaaa => c.parse().map(RecordValue::Aaaa).map_err(|_| {
-                Error::InvalidRecord(format!("not an IPv6 address in AAAA record: {c:?}"))
+                Error::InvalidRecord(format!("{c:?} is not a valid IPv6 address for an AAAA record"))
             }),
             RecordKind::Txt => Ok(RecordValue::Txt(normalize_txt(c))),
             RecordKind::Cname => {
@@ -123,7 +123,7 @@ impl RecordValue {
                     Ok(RecordValue::Cname(t))
                 } else {
                     Err(Error::InvalidRecord(format!(
-                        "not a host name in CNAME record: {c:?}"
+                        "{c:?} is not a valid host name for a CNAME target (expected a full name such as home.example.com)"
                     )))
                 }
             }
@@ -232,7 +232,7 @@ impl Record {
     pub fn validate(&self, zone: &str) -> Result<()> {
         if self.ttl < MIN_TTL {
             return Err(Error::InvalidRecord(format!(
-                "{} {}: ttl {} is below {MIN_TTL}",
+                "{} {}: the TTL (how long the record may be cached) of {} seconds is too low; the minimum is {MIN_TTL} seconds",
                 self.kind(),
                 self.name,
                 self.ttl
@@ -240,20 +240,20 @@ impl Record {
         }
         if !is_valid_name(zone, &self.name) {
             return Err(Error::InvalidRecord(format!(
-                "{:?} is not a valid record name in zone {zone}",
+                "{:?} is not a valid record name in {zone}; use letters, digits and hyphens, such as \"www\"",
                 self.name
             )));
         }
         if let RecordValue::Txt(t) = &self.value {
             if t.is_empty() || t.len() > MAX_TXT_LEN {
                 return Err(Error::InvalidRecord(format!(
-                    "TXT {}: value must be 1..={MAX_TXT_LEN} bytes",
+                    "TXT {}: the value must be between 1 and {MAX_TXT_LEN} bytes long",
                     self.name
                 )));
             }
             if t.contains('"') || t.contains('\n') {
                 return Err(Error::InvalidRecord(format!(
-                    "TXT {}: value must not contain quotes or newlines",
+                    "TXT {}: the value must not contain quotation marks or line breaks",
                     self.name
                 )));
             }
@@ -263,18 +263,18 @@ impl Record {
             let zone_l = zone.trim().trim_end_matches('.').to_ascii_lowercase();
             if fqdn == zone_l {
                 return Err(Error::InvalidRecord(format!(
-                    "CNAME {fqdn}: a CNAME cannot be at the zone apex"
+                    "CNAME {fqdn}: a CNAME cannot be at the root of the domain; choose a subdomain such as \"www\" instead"
                 )));
             }
             let target = normalize_target(t);
             if !is_valid_target(&target) {
                 return Err(Error::InvalidRecord(format!(
-                    "CNAME {fqdn}: target {t:?} is not a full host name"
+                    "CNAME {fqdn}: the target {t:?} must be a full host name such as home.example.com"
                 )));
             }
             if target == fqdn {
                 return Err(Error::InvalidRecord(format!(
-                    "CNAME {fqdn}: a CNAME cannot point at itself"
+                    "CNAME {fqdn}: a CNAME cannot point at itself; give it a different target"
                 )));
             }
         }

@@ -50,7 +50,7 @@ impl CnameSource {
                     Ok(n)
                 } else {
                     Err(Error::InvalidRecord(format!(
-                        "CNAME target {t:?} is not a full host name"
+                        "The CNAME target {t:?} is not a full host name; use a name such as home.example.com"
                     )))
                 }
             }
@@ -69,11 +69,11 @@ pub fn weirdnet_link_target(link: &str) -> Result<String> {
 
     let bad = |why: &str| {
         Error::InvalidRecord(format!(
-            "Weirdnet link is not usable as CNAME content: {why}"
+            "The Weirdnet link is not usable as CNAME content: {why}"
         ))
     };
     let parsed = Link::parse(link.trim())
-        .map_err(|e| Error::InvalidRecord(format!("not a valid Weirdnet link: {e}")))?;
+        .map_err(|e| Error::InvalidRecord(format!("{link:?} is not a valid Weirdnet link ({e}); use one like weirdnet-morph://home.example.com/site")))?;
     if !parsed.scheme.starts_with(FIRST_PARTY_PREFIX) {
         return Err(bad(
             "the scheme must be a first-party weirdnet-<app> scheme",
@@ -109,7 +109,8 @@ pub fn weirdnet_link_target(link: &str) -> Result<String> {
 #[cfg(not(feature = "weirdnet"))]
 fn weirdnet_link_target(_link: &str) -> Result<String> {
     Err(Error::Config(
-        "Weirdnet links need grindvakt-core's `weirdnet` feature".into(),
+        "this build of Grindvakt cannot use Weirdnet links; set target to a host name instead"
+            .into(),
     ))
 }
 
