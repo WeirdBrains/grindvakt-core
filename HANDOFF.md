@@ -4,9 +4,9 @@ A running log of finished work, newest first. Each entry says what changed, the 
 
 ## 2026-12-14: 1.3.2 lockstep bump
 
-**What changed**: version 1.3.2 with no code changes. The Grindvakt app's 1.3.1 release failed its macOS test gate (a macOS-only test still matched the old Keychain wording), so no 1.3.1 installers were published; the app is released as 1.3.2 and this crate moves in lockstep (the app pins \`grindvakt-core =X.Y.Z\`, same version).
+**What changed**: version 1.3.2 with no code changes. The Grindvakt app's 1.3.1 release failed its macOS test gate (a macOS-only test still matched the old Keychain wording), so no 1.3.1 installers were published; the app is released as 1.3.2 and this crate moves in lockstep (the app pins `grindvakt-core =X.Y.Z`, same version).
 
-**Commits**: the \`release: v1.3.2\` commit (tag v1.3.2) and this handoff entry, same push.
+**Commits**: the `release: v1.3.2` commit (tag v1.3.2) and this handoff entry, same push.
 
 **Checks run**: the release script's check list. **Not tested**: nothing new. **What's left / next**: none; see the 1.3.1 entry below for the error-message work.
 
