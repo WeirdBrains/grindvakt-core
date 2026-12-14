@@ -6,6 +6,8 @@ releases one for one.
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-14
+
 ### Changed
 
 - Version bump to stay in step with Grindvakt 1.3.2, whose 1.3.1 release stopped at its macOS test gate and never published installers. No code changes since 1.3.1.
