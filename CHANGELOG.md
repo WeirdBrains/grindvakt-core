@@ -6,6 +6,8 @@ releases one for one.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-14
+
 ### Added
 
 - `provider_label`: the provider's name as people write it (`DNSimple`, `DigitalOcean`), used in messages.
