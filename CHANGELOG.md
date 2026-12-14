@@ -6,6 +6,8 @@ releases one for one.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
 ### Added
 
 - Many records in one setup: `config::Config` reads a `[[records]]` list where each record sets its name, type (`a` or `cname`), target or Weirdnet link, and optionally its own zone, provider and TTL. DigitalOcean and DNSimple records can mix in one file; per-provider settings live in `[providers.<name>]`.
