@@ -54,7 +54,9 @@ trailing dot it requires; DNSimple gets the bare name. Nothing is ever deleted.
   on a network change, every few minutes while open).
 * **UI:** errors are typed so you can explain them: `Error::Auth`, `Error::RateLimited`
   (with `retry_after`), `Error::Ambiguous`, `Error::NoGlobalAddress`, `Error::Network`,
-  `Error::Provider`, `Error::InvalidRecord`. Messages never contain tokens or request URLs.
+  `Error::Provider`, `Error::InvalidRecord`. Their messages are plain sentences (what went wrong,
+  where, what to do next) that an app can show as they are, and never contain tokens or
+  request URLs. `provider_label` gives a provider's display name.
 
 No CLI, no prompts, no global state, no spawned processes.
 
