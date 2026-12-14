@@ -45,19 +45,19 @@ standalone = ["dep:toml", "dep:directories"]
 
 [dependencies]
 fs2 = "0.4"
-regex = "1.10"
+regex = "1.13"
 secrecy = "0.10"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 thiserror = "2"
-base64 = { version = "0.21", optional = true }
+base64 = { version = "0.23", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
-directories = { version = "5.0", optional = true }
+directories = { version = "6.0", optional = true }
 dnsimple = { version = "8.0.0", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"], optional = true }
 tokio = { version = "1.41", features = ["time"], optional = true }
-toml = { version = "0.8", optional = true }
+toml = { version = "0.9", optional = true }
 weirdnet-keys = { version = "0.1", default-features = false, optional = true }
 weirdnet-schemes = { version = "0.1", optional = true }
 zeroize = { version = "1.7", optional = true }
@@ -69,7 +69,7 @@ tempfile = "3.10"
 [target.'cfg(windows)'.dependencies]
 uuid = { version = "1.10", features = ["v4"] }
 widestring = "1.1"
-windows = { version = "0.58", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
@@ -79,7 +79,7 @@ windows = { version = "0.58", features = [
 
 [dev-dependencies]
 assert_fs = "1.1"
-serial_test = "3.1"
+serial_test = "4.0"
 tempfile = "3.10"
 tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "time", "sync"] }
 wiremock = "0.6"

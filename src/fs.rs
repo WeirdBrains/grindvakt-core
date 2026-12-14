@@ -183,7 +183,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 use widestring::U16CString;
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{BOOL, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
 #[cfg(target_os = "windows")]
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
@@ -202,6 +202,8 @@ use windows::Win32::Storage::FileSystem::{
     MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 #[cfg(target_os = "windows")]
+use windows::core::BOOL;
+#[cfg(target_os = "windows")]
 use windows::core::PCWSTR;
 #[cfg(target_os = "windows")]
 struct PsdGuard {
@@ -212,7 +214,7 @@ impl Drop for PsdGuard {
     fn drop(&mut self) {
         // Safe to call with null; LocalFree is no-op for NULL
         unsafe {
-            let _ = LocalFree(HLOCAL(self.psd.0));
+            let _ = LocalFree(Some(HLOCAL(self.psd.0)));
         }
     }
 }
@@ -477,7 +479,7 @@ unsafe fn sddl_of(psd: PSECURITY_DESCRIPTOR, info: OBJECT_SECURITY_INFORMATION) 
         .map_err(|e| fs_err!("ConvertSecurityDescriptorToStringSecurityDescriptorW failed: {e}"))?;
         let slice = std::slice::from_raw_parts(sddl_ptr.0, sddl_len as usize);
         let s = String::from_utf16_lossy(slice);
-        let _ = LocalFree(HLOCAL(sddl_ptr.0 as *mut core::ffi::c_void));
+        let _ = LocalFree(Some(HLOCAL(sddl_ptr.0 as *mut core::ffi::c_void)));
         Ok(s.trim_end_matches('\0').to_string())
     }
 }
@@ -510,7 +512,7 @@ fn current_user_sddl() -> Result<String> {
         ConvertSidToStringSidW(tu.User.Sid, &mut p)
             .map_err(|e| fs_err!("ConvertSidToStringSidW failed: {e}"))?;
         let sid = p.to_string().map_err(|_| fs_err!("SID is not UTF-16"));
-        let _ = LocalFree(HLOCAL(p.0 as *mut core::ffi::c_void));
+        let _ = LocalFree(Some(HLOCAL(p.0 as *mut core::ffi::c_void)));
         let sid = sid?;
         // Round-trip through a descriptor so the text matches what GetNamedSecurityInfoW reports
         // (well-known accounts come back as aliases such as `LA` or `SY`).
@@ -583,8 +585,8 @@ fn apply_sddl(path: &Path, sddl: &str, owner: Option<&str>) -> Result<()> {
             PCWSTR::from_raw(w.as_ptr()),
             SE_FILE_OBJECT,
             OBJECT_SECURITY_INFORMATION(info),
-            owner_sid,
-            PSID::default(),
+            owner.is_some().then_some(owner_sid),
+            None,
             Some(dacl as *const ACL),
             None,
         )

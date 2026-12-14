@@ -6,6 +6,11 @@ releases one for one.
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies updated. Yanked versions in the lockfile replaced: serde, serde_core and serde_derive 1.0.229 (now 1.0.230), pin-project-lite 0.2.17 (now 0.2.19), weirdnet-keys 0.1.0 (now 0.1.2) and weirdnet-schemes 0.1.0 (now 0.1.1).
+- Major requirement bumps: `windows` 0.58 to 0.101 (Windows only; `LocalFree` and `SetNamedSecurityInfoW` now take `Option` arguments and `BOOL` moved to `windows::core`, with no change in behavior), `toml` 0.8 to 0.9, `directories` 5 to 6, `base64` 0.21 to 0.23 and, for tests, `serial_test` 3 to 4. Minimums raised for `regex` (1.13) and `serde_json` (1.0.157). Every other dependency moved to its newest compatible release.
+
 ## [2.0.3] - 2026-12-14
 
 ### Added

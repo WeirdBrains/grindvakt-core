@@ -2,6 +2,18 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.4 dependency update
+
+**What changed**: `cargo update` plus requirement bumps. Yanked lockfile entries fixed: serde/serde_core/serde_derive 1.0.229 to 1.0.230, pin-project-lite 0.2.17 to 0.2.19, weirdnet-keys 0.1.0 to 0.1.2, weirdnet-schemes 0.1.0 to 0.1.1 (no yanked crates left, checked against the crates.io index). Major bumps: `windows` 0.58 to 0.101 (small API changes in `src/fs.rs`: `LocalFree(Some(..))`, `SetNamedSecurityInfoW` takes `Option<PSID>` for owner and group, `BOOL` comes from `windows::core`; the owner is passed only when it is being set and the group is `None`, the same as before), `toml` 0.8 to 0.9, `directories` 5 to 6, `base64` 0.21 to 0.23, `serial_test` 3 to 4 (dev). `regex` and `serde_json` minimums raised. Nothing skipped.
+
+**Commits**: the `deps: update dependencies` commit with this entry, then `release: v2.0.4` (tag v2.0.4).
+
+**Checks run**: Linux: fmt, clippy -D warnings (all features, no default features, each feature alone), tests (all features, no default features), every example, `RUSTDOCFLAGS=-D warnings cargo doc`, release build, plus the release script's check list. Windows: fmt, clippy -D warnings (all features and no default features, `--locked`), tests (all features and no default features). The Grindvakt app was built and tested against this checkout on Linux and Windows before release.
+
+**Not tested**: Android and iOS `cargo check` run in CI only; live DigitalOcean and DNSimple (mocks only).
+
+**What's left / next**: release the Grindvakt app 2.0.4, pinned to `grindvakt-core =2.0.4`.
+
 ## 2026-12-14: 2.0.3 lockstep bump
 
 **What changed**: version 2.0.3 with no code changes. The Grindvakt app's 2.0.2 release failed its Windows clippy gate (an import only used by a Unix-only test), so no 2.0.0 to 2.0.2 installers exist; the app ships as 2.0.3 and this crate moves in lockstep. 2.0.0 to 2.0.2 stay on crates.io unchanged.
